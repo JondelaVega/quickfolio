@@ -25,7 +25,7 @@ main.ts: wires everything together
 ## How data flows
 
 1. **Loading the store.** `main.ts` loads the portfolio, market cache, snapshots, preferences and backup state (latest export, dismissed reminder) into one store.
-2. **Writing back.** Subscribers write whatever changed back to storage.
+2. **Writing back.** Subscribers write whatever changed back to storage. The saver compares the stored portfolio with the exact bytes loaded or last written by this tab. A mismatch stops the save and shows a banner without discarding the form draft. Web Locks serialize the check and write across tabs where supported. Without Web Locks simultaneous writes can still race.
 3. **Rendering.** The dashboard re-renders every section on each change.
 4. **Handling user actions.** The UI calls `app/` functions such as `updateView`, `commitTrades` and `refresh`. Those functions replace state, and nothing mutates it.
 5. **Formatting amounts.** Every amount goes through `ui/format.ts` `createFormat`. "Hide amounts" is therefore decided in one place: `money` and `qty` mask, while `perShare` and percentages stay visible.

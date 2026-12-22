@@ -325,6 +325,16 @@ describe('the display menu', () => {
 });
 
 describe('recording trades', () => {
+   it('preserves trades saved in another tab and warns instead of replacing them', async () => {
+      const page = await open();
+      const newer = JSON.stringify({ trades: [...LOTS, ...SALES, { ...LOTS[0], id: 'other' }], cash: {} });
+
+      page.storage.setItem(KEYS.portfolio, newer);
+      await page.click('[data-delete="s1"]');
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(newer);
+      expect(warnings(page).join()).toContain('another tab');
+   });
+
    it('records a sale, previewing the gain against the purchase it is matched with', async () => {
       const page = await open();
 

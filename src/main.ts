@@ -19,6 +19,7 @@ import {
 import { mountDashboard } from './ui/dashboard';
 import { mountDisplayMenu } from './ui/display/display-menu';
 import { initialDisplay } from './ui/display/themes';
+import { KEYS, readText } from './persistence/storage';
 import { mountBackupControls } from './ui/forms/backup-controls';
 import { mountCashForm } from './ui/forms/cash-form';
 import { mountTradeForm } from './ui/forms/trade-form';
@@ -27,7 +28,8 @@ import { mountTradeForm } from './ui/forms/trade-form';
 const STALE_AFTER_MS = 5 * 60 * 1000;
 
 const preferences = loadPreferences();
-const stored = loadPortfolio();
+const initial = readText(KEYS.portfolio);
+const stored = loadPortfolio(initial);
 const store = createStore<AppState>({
    portfolio: stored.portfolio,
    storageWarning: stored.error,
@@ -40,7 +42,34 @@ const store = createStore<AppState>({
 });
 
 // Persistence follows the state: whatever changed is written back.
-const save = createSave({ protectPortfolio: stored.protect });
+const save = createSave({ protectPortfolio: stored.protect, initial });
+
+function reportSave(saveError: string | undefined): void {
+   store.update((s) => (s.saveError === saveError ? s : { ...s, saveError }));
+}
+
+function persist(s: AppState, changed: Parameters<typeof save>[1]): void {
+   // Serialize the comparison and write across tabs, even before storage events arrive.
+   const locks = navigator.locks as LockManager | null | undefined;
+
+   if (locks) {
+      void locks
+         .request(KEYS.portfolio, () => save(s, changed))
+         .then(reportSave, () => {
+            reportSave('Unable to lock browser storage. Export your edits before reloading.');
+         });
+   } else {
+      const saveError = save(s, changed);
+
+      queueMicrotask(() => reportSave(saveError));
+   }
+}
+
+window.addEventListener('storage', (event) => {
+   if (event.key === KEYS.portfolio || event.key === null) {
+      persist(store.get(), {});
+   }
+});
 
 store.subscribe((s, prev) => {
    const changed = {
@@ -50,12 +79,7 @@ store.subscribe((s, prev) => {
    };
 
    if (changed.portfolio || changed.market || changed.snapshots) {
-      const saveError = save(s, changed);
-
-      // Reported in a later update, so every subscriber sees this one first.
-      if (saveError !== s.saveError) {
-         queueMicrotask(() => store.update((x) => (x.saveError === saveError ? x : { ...x, saveError })));
-      }
+      persist(s, changed);
    }
 
    if (s.view !== prev.view) {

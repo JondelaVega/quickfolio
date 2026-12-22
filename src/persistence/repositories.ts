@@ -66,9 +66,7 @@ export interface LoadedPortfolio {
  * list under `KEYS.unreadablePortfolio`, which only ever grows; if even that
  * can't be written, `protect` asks for the original to be left alone.
  */
-export function loadPortfolio(): LoadedPortfolio {
-   const raw = readText(KEYS.portfolio);
-
+export function loadPortfolio(raw = readText(KEYS.portfolio)): LoadedPortfolio {
    if (!raw) {
       return { portfolio: { trades: [], cash: {} } };
    }
@@ -182,10 +180,23 @@ export type Save = (data: Saved, changed: { [K in keyof Saved]?: boolean }) => s
  *
  * - Parameter options.protectPortfolio: Never write the portfolio (see `LoadedPortfolio.protect`).
  */
-export function createSave({ protectPortfolio = false } = {}): Save {
+export function createSave({ protectPortfolio = false, initial = readText(KEYS.portfolio) } = {}): Save {
+   let expected = initial;
    const unsaved = new Set<'portfolio' | 'snapshots'>(protectPortfolio ? ['portfolio'] : []);
 
    return (data, changed) => {
+      // Compare the exact bytes that were loaded, including legacy formats.
+      try {
+         if (!protectPortfolio && readText(KEYS.portfolio) !== expected) {
+            return (
+               'Your portfolio changed in another tab. Changes here are not being saved. ' +
+               'Export any edits you want to keep before reloading.'
+            );
+         }
+      } catch {
+         return 'Cannot check your saved portfolio. Export your changes before reloading.';
+      }
+
       let shrunk = false;
       const keep = (what: 'portfolio' | 'snapshots', key: typeof KEYS.portfolio | typeof KEYS.snapshots) => {
          if (!changed[what] && !unsaved.has(what)) {
@@ -196,7 +207,15 @@ export function createSave({ protectPortfolio = false } = {}): Save {
             return;
          }
 
-         const write = () => writeJson(key, data[what]);
+         const write = () => {
+            const raw = JSON.stringify(data[what]);
+
+            writeText(key, raw);
+
+            if (what === 'portfolio') {
+               expected = raw;
+            }
+         };
          let ok = attempt(write);
 
          if (!ok && !shrunk) {
