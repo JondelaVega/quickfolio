@@ -71,6 +71,8 @@ Display choices (currency, theme, layout, chart range, hide amounts, transaction
 
 <img src="docs/screenshots/record-sale.png" alt="The trade form recording a sale, with a live preview of proceeds, fees and the realized gain against the purchase it is matched with" />
 
+Save is disabled while the app looks up the price and exchange rates.
+
 Enter each trade as it appears on the broker's confirmation:
 - **Units and price per unit**, in the instrument's own currency.
 - **The amount that actually settled**, which can be in that currency, EUR or USD.
