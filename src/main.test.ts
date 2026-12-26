@@ -2,6 +2,7 @@
 // controls, with prices from a fake market. Calculations are tested next to their code; these tests
 // check the wiring between the sections, the forms, the store and browser storage.
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Trade } from './domain/types';
 import { KEYS } from './persistence/storage';
 import { closePage, openPage, type Page, type PageOptions } from './test/page';
 
@@ -123,7 +124,7 @@ const stored = (page: Page): Record<string, string> =>
    );
 const storedPortfolio = (page: Page) =>
    JSON.parse(page.storage.getItem(KEYS.portfolio)!) as {
-      trades: { id: string; quantity: number }[];
+      trades: Pick<Trade, 'id' | 'quantity' | 'settled' | 'eurUsd'>[];
       cash: Record<string, number>;
    };
 
@@ -381,6 +382,54 @@ describe('recording trades', () => {
       expectSoundMarkup(page);
    });
 
+   it('records a purchase from a total that includes the fees, storing it before fees', async () => {
+      const page = await open();
+
+      await page.click('[name="settledInclFees"]');
+      expect(page.text('#settled-label')).toBe('Total paid, incl. fees');
+
+      // As a settlement note prints it: 10 × $200 plus $24 fees, €1,735.00 in all.
+      await page.fill('#lot-form', {
+         symbol: 'AAPL',
+         date: '2026-11-02',
+         quantity: '10',
+         unitPrice: '200',
+         settledIn: 'EUR',
+         settled: '1735',
+         fees: '24',
+         feeCurrency: 'USD',
+      });
+      expect(page.text('#lot-preview')).toContain('€1,714.43 before fees');
+
+      await page.submit('#lot-form');
+      const saved = storedPortfolio(page).trades.at(-1)!;
+
+      expect(saved.settled).toBeCloseTo((1735 * 2000) / 2024, 6);
+      expect(saved.eurUsd).toBeCloseTo(2024 / 1735, 6);
+      expect(page.$<HTMLInputElement>('[name="settledInclFees"]').checked).toBe(false);
+      expect(page.text('#settled-label')).toBe('Total paid, excl. fees');
+   });
+
+   it('refuses fees larger than an all-in total', async () => {
+      const page = await open();
+
+      await page.click('[name="settledInclFees"]');
+      await page.fill('#lot-form', {
+         symbol: 'AAPL',
+         date: '2026-11-02',
+         quantity: '1',
+         unitPrice: '200',
+         settledIn: 'EUR',
+         settled: '10',
+         fees: '10',
+         feeCurrency: 'EUR',
+      });
+      await page.submit('#lot-form');
+
+      expect(page.text('#lot-status')).toBe('The fees are more than the total paid.');
+      expect(storedPortfolio(page).trades).toHaveLength(7);
+   });
+
    it('rejects a symbol that does not exist', async () => {
       const page = await open();
 
@@ -610,5 +659,80 @@ describe('browser storage', () => {
       await empty.fill('#cash-form', { amount: '100' });
       await empty.submit('#cash-form');
       expect(empty.persistRequested()).toBe(true);
+   });
+});
+
+describe('another tab', () => {
+   /** The sample as another tab would save it, with `change` applied to its trades. */
+   const sampleWith = (change: (trades: { id: string }[]) => object[], cash = { EUR: 4000 }) =>
+      JSON.stringify({ trades: change([...LOTS, ...SALES]), cash }, null, 1);
+   const VODAFONE = {
+      id: 'v1',
+      symbol: 'VOD.L',
+      date: '2026-10-01',
+      quantity: 1000,
+      currency: 'GBP',
+      cost: 700,
+      fees: 0,
+      feeCurrency: 'GBP',
+      fxRate: 1.3,
+      feeFxRate: 1.3,
+   };
+
+   it('shows what another tab saved, and keeps it when this tab saves next', async () => {
+      const page = await open();
+      const theirs = sampleWith((trades) => trades.filter((t) => t.id !== 's1'));
+
+      await page.saveInOtherTab(KEYS.portfolio, theirs);
+      expect(holdings(page).map(([symbol]) => symbol)).toEqual(['AAPL', 'NOKIA.HE']);
+      // Adopted as stored: writing it back would only repeat the other tab's save.
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(theirs);
+
+      await page.fill('#cash-form', { amount: '5000' });
+      await page.submit('#cash-form');
+      expect(storedPortfolio(page).trades.map((t) => t.id)).not.toContain('s1');
+      expect(storedPortfolio(page).cash).toEqual({ EUR: 5000 });
+   });
+
+   it('fetches the price of a stock another tab added', async () => {
+      const page = await open();
+
+      await page.saveInOtherTab(
+         KEYS.portfolio,
+         sampleWith((trades) => [...trades, VODAFONE]),
+      );
+      expect(holdings(page)).toContainEqual(['VOD.L', '1,000']);
+      expect(page.text('#holdings')).toContain('£0.72');
+      expectSoundMarkup(page);
+   });
+
+   it('ignores trades it cannot read, leaving them to the next start', async () => {
+      const page = await open();
+
+      await page.saveInOtherTab(KEYS.portfolio, '{"trades": 5}');
+      expect(holdings(page)).toHaveLength(3);
+      expect(page.storage.getItem(KEYS.unreadablePortfolio)).toBeNull();
+      expect(warnings(page).join()).not.toContain('could not be read');
+   });
+
+   it('abandons an edit of a trade the other tab removed', async () => {
+      const page = await open();
+
+      await page.click('[data-edit="x1"]');
+      await page.saveInOtherTab(
+         KEYS.portfolio,
+         sampleWith((trades) => trades.filter((t) => t.id !== 'x1')),
+      );
+      expect(page.text('#lot-status')).toBe('The trade being edited was removed in another tab.');
+      expect(page.text('#lot-form-title')).toBe('Add sale');
+      expect(page.$<HTMLInputElement>('#lot-form [name="symbol"]').value).toBe('');
+   });
+
+   it('follows a backup reminder dismissed in another tab', async () => {
+      const page = await open();
+
+      expect(warnings(page).join()).toContain('only in this browser');
+      await page.saveInOtherTab(KEYS.backupReminderDismissed, 'true');
+      expect(warnings(page).join()).not.toContain('only in this browser');
    });
 });

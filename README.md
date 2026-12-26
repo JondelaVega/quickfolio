@@ -52,6 +52,8 @@ Trades, cash, the daily history and your display choices are stored in the brows
 
 Once there's something to lose, the app asks the browser to keep its storage even when the disk runs low. The browser decides, and Firefox may ask you. Nothing protects it from **Clear site data** or a profile reset, so the export is your backup. The Backup panel shows when you last exported and whether anything changed since. If changes have gone unexported for two weeks, or you've never exported, a banner says so. Once dismissed it doesn't come back; the Backup panel keeps showing the state.
 
+The app can be open in several tabs at once. A change made in one shows up in the others, so none of them saves an older copy over it.
+
 Data saved under one address isn't visible under another. That's why the port is fixed and the server won't start on a different one. To move to another machine or browser, or just to keep a backup, use **Export JSON** there and **Import JSON** on the other side. Imports read every file version the app has ever written.
 
 ### Coming from an older version (port 5173)
@@ -73,6 +75,8 @@ Enter each trade as it appears on the broker's confirmation:
 - **Units and price per unit**, in the instrument's own currency.
 - **The amount that actually settled**, which can be in that currency, EUR or USD.
 - **Fees**, in whichever currency they were charged.
+
+Some brokers print only the all-in figure in your currency: what a purchase cost with fees, or what a sale left after them, with the fees in the stock's currency. Bankinter calls it "Total líquido". Tick **The total includes the fees** and type that figure. The app takes the fees back out at the rate the amounts imply and stores the amount before fees, so the trade adds back up to the broker's total.
 
 When the settled amount is in another currency, the rate it implies is recorded as that trade's FX rate. The preview then shows how far it was from the ECB rate. For a sale, the preview also shows the realized gain and which purchases it's matched with. A sale of more shares than you held is refused.
 
@@ -160,8 +164,8 @@ src/
   domain/       calculations: ledger, FIFO, valuation, returns, history, allocation
   market/       Yahoo and Frankfurter clients
   backup/       data format: validation, migration, export
-  persistence/  localStorage
-  app/          state store and actions (refresh, trades, cash, backup)
+  persistence/  localStorage, behind the app's storage ports
+  app/          state store, actions (refresh, trades, cash, backup) and saving
   ui/           sections, forms, display menu, formatting
   styles/       components, themes, layouts, and the theme fonts
   test/         test builders, a fake market and the simulated page
