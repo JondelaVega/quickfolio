@@ -774,6 +774,20 @@ describe('another tab', () => {
       feeFxRate: 1.3,
    };
 
+   it('keeps unsaved edits available for export after a delayed storage event', async () => {
+      const page = await open();
+      const theirs = sampleWith((trades) => trades.filter((t) => t.id !== 's1'));
+
+      page.storage.setItem(KEYS.portfolio, theirs);
+      await page.fill('#cash-form', { amount: '9876' });
+      await page.submit('#cash-form');
+      await page.saveInOtherTab(KEYS.portfolio, theirs);
+      await page.click('#export');
+      expect(JSON.parse(page.downloads[0]!.text)).toMatchObject({ cash: { EUR: 9876 } });
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(theirs);
+      expect(warnings(page).join()).toContain('another tab');
+   });
+
    it('shows what another tab saved, and keeps it when this tab saves next', async () => {
       const page = await open();
       const theirs = sampleWith((trades) => trades.filter((t) => t.id !== 's1'));

@@ -27,6 +27,10 @@ export function createLocalPersistence() {
    // Made by `load`, which finds out whether the stored portfolio must be protected.
    const version = { raw: null as string | null };
    let save: Save;
+   // A storage event can arrive while a local edit waits for the lock, or after it failed to save.
+   let pendingEdits = 0;
+   let unsavedPortfolio = false;
+   let conflict = false;
    let keepAsked = false;
 
    // Browsers may clear a site's storage when the disk runs low. Once there is something to lose, ask for
@@ -84,16 +88,39 @@ export function createLocalPersistence() {
       async save(change: StoredChange): Promise<SaveOutcome> {
          const locks = navigator.locks as LockManager | undefined;
 
+         if (change.portfolio) {
+            pendingEdits++;
+         }
+
          try {
-            return locks ? await locks.request(KEYS.portfolio, () => write(change)) : write(change);
+            if (conflict) {
+               return { ok: false, reason: 'conflict' };
+            }
+
+            const result = locks ? await locks.request(KEYS.portfolio, () => write(change)) : write(change);
+
+            conflict = !result.ok && result.reason === 'conflict';
+            unsavedPortfolio = !result.ok && (result.reason !== 'full' || result.unsaved.includes('portfolio'));
+
+            return result;
          } catch {
+            conflict = true;
+
             return { ok: false, reason: 'conflict' };
+         } finally {
+            if (change.portfolio) {
+               pendingEdits--;
+            }
          }
       },
 
       /** The browser announces a write to every other tab of the same address, never to the tab that made it. */
       onSavedElsewhere(listener: (change: StoredChange) => void): () => void {
          const announced = (event: StorageEvent) => {
+            if (event.key === KEYS.portfolio && (pendingEdits || unsavedPortfolio || conflict)) {
+               return;
+            }
+
             const raw = event.key === KEYS.portfolio ? readText(KEYS.portfolio) : null;
             const change = loadSavedElsewhere(event.key, raw);
 
