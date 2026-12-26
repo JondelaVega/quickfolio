@@ -54,7 +54,7 @@ Once there's something to lose, the app asks the browser to keep its storage eve
 
 The app can be open in several tabs at once. A change made in one shows up in the others, so none of them saves an older copy over it.
 
-Data saved under one address isn't visible under another. That's why the port is fixed and the server won't start on a different one. To move to another machine or browser, or just to keep a backup, use **Export JSON** there and **Import JSON** on the other side. Imports read every file version the app has ever written.
+Data saved under one address isn't visible under another. That's why the port is fixed and the server won't start on a different one. To move to another machine or browser, or just to keep a backup, use **Export JSON** there and **Import JSON** on the other side. Imports read every file version the app has ever written. The backup reminder uses the export time in your local time zone. Older backups that record only a date keep that date.
 
 ### Coming from an older version (port 5173)
 
