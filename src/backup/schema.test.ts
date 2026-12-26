@@ -187,6 +187,10 @@ describe('parsePortfolio', () => {
          expect(parsePortfolio({ trades: [], cash: {} })).not.toHaveProperty('dayRates');
       });
 
+      it.each(['2024-02-31:USD', '2024-02-29:EUR'])('rejects an impossible dividend conversion for %s', (key) => {
+         expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { [key]: 1.25 } })).toThrow('day rate');
+      });
+
       it('rejects a key or rate that is not one', () => {
          expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10': 0.8 } })).toThrow(
             'The day rate for 2024-06-10 is malformed',

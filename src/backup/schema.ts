@@ -2,6 +2,7 @@
 // Every format version ever written must keep parsing here.
 import { isCurrencyCode, isFiniteNumber, isIsoDate, isSymbol, isYear } from '../domain/codes';
 import type { Snapshot } from '../domain/snapshots';
+import { isCalendarDay } from '../domain/time';
 import type { Portfolio, Side, Trade } from '../domain/types';
 
 /** An object read from untrusted JSON: any field may be missing or of any type until it is checked. */
@@ -138,7 +139,15 @@ export function parseDayRates(data: unknown): Record<string, number> | undefined
       const date = key.slice(0, 10);
       const currency = key.slice(11);
 
-      if (key[10] !== ':' || !isIsoDate(date) || !isCurrencyCode(currency) || !isFiniteNumber(rate) || rate <= 0) {
+      if (
+         key[10] !== ':' ||
+         !isIsoDate(date) ||
+         !isCalendarDay(date) ||
+         !isCurrencyCode(currency) ||
+         currency === 'EUR' ||
+         !isFiniteNumber(rate) ||
+         rate <= 0
+      ) {
          throw new Error(`The day rate for ${isIsoDate(date) ? date : 'a date'} is malformed`);
       }
 
