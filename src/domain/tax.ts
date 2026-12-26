@@ -59,7 +59,14 @@ const SPAIN_BRACKETS: { from: number; brackets: Bracket[] }[] = [
 /** Years a loss on selling can still be set against later gains, after the year it was made. */
 const LOSS_CARRY_YEARS = 4;
 /** Share of the year's dividends and interest that losses on selling may reduce. */
-const CROSS_OFFSET = 0.25;
+// Ley 35/2006, additional provision 12. Before 2015 the two groups did not offset each other.
+const crossOffset = (year: number) => {
+   if (year < 2015) {
+      return 0;
+   }
+
+   return [0.1, 0.15, 0.2][year - 2015] ?? 0.25;
+};
 
 /**
  * Tax on a savings base in a year, through that year's brackets. Years before
@@ -126,14 +133,14 @@ interface CarriedLoss {
 /**
  * One year under the savings-base rules: the year's gains and losses net out; earlier losses (up to four
  * years old, oldest first) reduce a net gain; a net loss, and earlier losses left over, reduce the year's
- * dividends by up to 25% of them; what is still left carries forward. Returns the year and the losses
+ * dividends up to the annual limit; what is still left carries forward. Returns the year and the losses
  * carried out of it.
  */
 function taxYear(year: number, gains: number, dividends: number, carried: CarriedLoss[], adjustment = 0): [TaxYear, CarriedLoss[]] {
    const pending = carried.filter((l) => year - l.year <= LOSS_CARRY_YEARS).map((l) => ({ ...l }));
    let gainsBase = gains + adjustment;
    let dividendBase = dividends;
-   let crossLeft = Math.max(dividends, 0) * CROSS_OFFSET;
+   let crossLeft = Math.max(dividends, 0) * crossOffset(year);
    let carriedIn = 0;
 
    for (const loss of pending) {

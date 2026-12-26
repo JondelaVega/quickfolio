@@ -19,6 +19,18 @@ describe('spainSavingsTax', () => {
 });
 
 describe('estimateSpainTax', () => {
+   // Ley 35/2006, additional provision 12 and art. 49.
+   it.each([
+      [2015, 900],
+      [2016, 850],
+      [2017, 800],
+      [2018, 750],
+   ])('limits offsets against dividends in %i', (year, base) => {
+      const e = estimateSpainTax({ [year]: -500 }, { [year]: 1000 }, 0, year);
+
+      expect(e.years[0]!.base).toBe(base);
+   });
+
    it('sets a loss against a quarter of the dividends, then carries the rest to later gains', () => {
       const e = estimateSpainTax({ 2024: -5_000, 2025: 10_000 }, { 2024: 1_000 }, 0, 2025);
       const [y2024, y2025] = e.years;

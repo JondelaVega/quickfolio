@@ -80,6 +80,6 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
     </p>
     <p class="hint">
       Only this portfolio counts. We use annual savings rates and gross dividends before withholding.
-      Losses offset gains, then up to 25% of dividends. Unused losses carry forward for four years.
+      Losses offset gains, then up to 25% of dividends since 2018 (less in earlier years). Unused losses carry forward for four years.
     </p>`;
 }

@@ -129,7 +129,8 @@ Under **Tax estimate** in the ◐ menu, pick **Spain** to add an **After tax** c
 
 It is an estimate:
 - **Brackets.** It uses each year's savings brackets, from 19% to 30%, as if these were your only savings income. Bank interest, funds or crypto sold in the same year are taxed in the same base and reach higher brackets.
-- **Losses** follow the savings-base rules: a loss offsets gains of the same year, then up to 25% of that year's dividends, and the rest carries forward four years.
+- **Losses** follow the savings-base rules: a loss offsets gains of the same year, then up to 25% of that year's dividends since 2018, and the rest carries forward four years.
+  The earlier limits were 10% in 2015, 15% in 2016 and 20% in 2017 (Ley 35/2006, additional provision 12). Before 2016 the estimate uses 2016 brackets as an approximation.
 - **Dividends** are taken from the price source, valued at the ECB rate of each ex-date. Tax withheld abroad counts towards the Spanish tax up to the Spanish rate (the US withholds 15%, below the Spanish 19%), so it isn't added on top. Withholding above the Spanish rate isn't recovered here.
 - **Repurchases.** For eligible listed shares, a purchase within two calendar months before or after a loss can delay the deduction. The Sales column keeps the actual result and shows the net loss deferred or released that year. The estimate releases the loss as you sell replacement shares without buying again. Sell all today assumes no further purchases. Adding trades can change earlier estimates.
 - **Scope.** The app treats one ticker as one class of eligible listed shares. Check transactions across brokers, multiple listings, other markets and regional regimes separately. The app cannot identify equivalent securities or determine market eligibility. It does not apply the one-year rule for other securities.
