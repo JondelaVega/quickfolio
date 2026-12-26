@@ -334,6 +334,15 @@ describe('the display menu', () => {
 });
 
 describe('the tax estimate', () => {
+   it.each(['2024-13-01', '2024-02-31'])('keeps the ledger accessible when a sale has the impossible date %s', async (date) => {
+      const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-01-01' });
+      const trades = [buy, { ...buy, side: 'sell', date, settled: 60, gross: 60, unitPrice: 6, id: 'exit' }];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }), [KEYS.tax]: 'ES' } });
+
+      expect(page.text('#tax')).toContain('Check the trade dates');
+      expect(page.text('#lots')).toContain(date);
+   });
+
    it('labels the estimate, separates deferred losses and masks them with the rest of the portfolio', async () => {
       const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-02-01' });
       const trades = [

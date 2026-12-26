@@ -9,7 +9,14 @@ const EUR = 'EUR';
  * Spanish savings tax on them, and what selling everything today would leave. Always in EUR, the currency
  * the tax is worked out in. Shown only when a tax estimate is chosen and the whole portfolio is in view.
  */
-export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): void {
+export function renderTax(section: HTMLElement, { tax, fmt, state, focused }: RenderContext): void {
+   if (state.view.tax && !focused && !tax) {
+      section.hidden = false;
+      section.textContent = 'Tax estimate unavailable. Check the trade dates in Transactions.';
+
+      return;
+   }
+
    section.hidden = !tax || tax.years.length + (tax.ifSoldToday.gains ? 1 : 0) === 0;
 
    if (!tax || section.hidden) {

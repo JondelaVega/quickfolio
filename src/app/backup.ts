@@ -2,7 +2,7 @@ import { buildExport, exportMark, fingerprint } from '../backup/export';
 import { parsePortfolio, parseSnapshots } from '../backup/schema';
 import { isIsoDate } from '../domain/codes';
 import type { Snapshot } from '../domain/snapshots';
-import { DAY, localDay, tradeTime } from '../domain/time';
+import { DAY, isCalendarDay, localDay, tradeTime } from '../domain/time';
 import type { Portfolio } from '../domain/types';
 import { summarize } from '../domain/valuation';
 import type { AppState, AppStore } from './state';
@@ -35,9 +35,8 @@ function exportDay(value: unknown): string | undefined {
    }
 
    const day = value.slice(0, 10);
-   const midnight = tradeTime(day);
 
-   if (!isIsoDate(day) || !Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== day) {
+   if (!isIsoDate(day) || !isCalendarDay(day)) {
       return undefined;
    }
 

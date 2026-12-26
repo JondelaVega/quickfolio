@@ -1,6 +1,7 @@
 import type { FxHistory, FxRates, RateSeries } from '../domain/market';
 import { repurchaseAdjustments } from '../domain/repurchases';
 import { estimateSpainTax, type TaxEstimate } from '../domain/tax';
+import { isCalendarDay } from '../domain/time';
 import { summarize, type Summary } from '../domain/valuation';
 import type { AppState } from './state';
 
@@ -71,7 +72,11 @@ function eurPerUnitOn(currency: string, date: string, history: FxHistory, fx: Fx
  * from a EUR valuation whatever the dashboard reports in: each sale at its own rates, each dividend at the
  * ECB rate of its ex-date, and the unrealized result at today's.
  */
-function taxEstimate({ portfolio, market }: AppState, full: Summary): TaxEstimate {
+function taxEstimate({ portfolio, market }: AppState, full: Summary): TaxEstimate | undefined {
+   if (portfolio.trades.some((t) => !isCalendarDay(t.date))) {
+      return undefined;
+   }
+
    const eur = full.base === 'EUR' ? full : summarize(portfolio, market.quotes, market.fx, 'EUR');
    const gains: Record<number, number> = {};
    const dividends: Record<number, number> = {};
