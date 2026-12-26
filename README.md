@@ -68,6 +68,8 @@ Display choices (currency, theme, layout, chart range, hide amounts, transaction
 
 ## Using it
 
+On narrow screens each table row stacks its values under their column names. Edit and delete appear below each transaction.
+
 ### Recording trades
 
 <img src="docs/screenshots/record-sale.png" alt="The trade form recording a sale, with a live preview of proceeds, fees and the realized gain against the purchase it is matched with" />

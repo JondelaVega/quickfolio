@@ -2,6 +2,7 @@ import { PAGE_SIZES, updateView, type AppStore, type PageSize } from '../../app/
 import type { Trade } from '../../domain/types';
 import { esc } from '../dom';
 import { tone } from '../format';
+import { labelCells } from './common';
 import type { RenderContext } from './context';
 
 export interface TransactionsSection {
@@ -132,4 +133,6 @@ function renderLedger(el: HTMLElement, { state, s, focused, fmt }: RenderContext
       </table>
     </div>
     ${pagerHtml}`;
+
+   labelCells(el);
 }

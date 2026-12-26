@@ -345,9 +345,25 @@ describe('the tax estimate', () => {
 
       expect(page.text('#tax')).toContain('Estimate for Spain');
       expect(page.text('#tax')).toContain('Deferred €40.00');
+      // The loss is deferred, leaving the fake market's €0.30 dividend taxable.
+      expect(page.text('#tax')).toContain('Est. base €0.30');
       expect(page.text('#tax')).toContain('Losses still deferred: €40.00');
       await page.click('#hide-amounts');
       expect(page.text('#tax')).not.toContain('40.00');
+   });
+
+   it('keeps the column names beside values when the tables stack on a phone', async () => {
+      const page = await open({ storage: { [KEYS.portfolio]: SAMPLE, [KEYS.tax]: 'ES' } });
+
+      for (const id of ['holdings', 'realized', 'lots', 'tax']) {
+         const headings = page.$$(`#${id} th`).map((th) => th.textContent.trim());
+
+         expect(headings.length).toBeGreaterThan(1);
+
+         for (const row of page.$$(`#${id} tbody tr`)) {
+            expect(Array.from(row.querySelectorAll('td'), (cell) => cell.dataset.label)).toEqual(headings);
+         }
+      }
    });
 
    it('is off until chosen, then shows each year after Spanish tax and remembers the choice', async () => {

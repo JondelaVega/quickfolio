@@ -1,5 +1,5 @@
 import { share, tone } from '../format';
-import { sub } from './common';
+import { labelCells, sub } from './common';
 import type { RenderContext } from './context';
 
 const EUR = 'EUR';
@@ -26,10 +26,10 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
       <tr>
         <td><b>${y.year}</b>${y.year === thisYear ? ' <span class="muted">so far</span>' : ''}</td>
         <td class="${tone(y.gains)}">${amount(y.gains)}${movement(y.adjustment)}</td>
-        <td>${amount(y.dividends)}</td>
-        <td>${y.carriedIn ? money(y.carriedIn, EUR) : '—'}</td>
+        <td class="${y.dividends ? '' : 'tax-empty'}">${amount(y.dividends)}</td>
+        <td class="${y.carriedIn ? '' : 'tax-empty'}">${y.carriedIn ? money(y.carriedIn, EUR) : '—'}</td>
         <td>${money(y.tax, EUR)}${sub(y.paid === undefined ? 'est.' : `filed · est. ${money(y.estimate, EUR)}`)}</td>
-        <td>${rate(y.tax, y.paid === undefined ? y.base : y.gains + y.dividends)}</td>
+        <td>${rate(y.tax, y.paid === undefined ? y.base : y.gains + y.dividends)}${sub(`Est. base ${money(y.base, EUR)}`)}</td>
         <td class="${tone(y.kept)}"><b>${signedMoney(y.kept, EUR)}</b></td>
       </tr>`,
    );
@@ -65,7 +65,7 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
           <tr class="tax-sell">
             <td><b>Sell all today</b></td>
             <td class="${tone(sold.gains)}">${amount(sold.gains)}${movement(-tax.deferred)}</td>
-            <td>—</td><td>—</td>
+            <td class="tax-empty">—</td><td class="tax-empty">—</td>
             <td>${signedMoney(sold.tax, EUR)}</td>
             <td>${sold.gains > 0 ? share(sold.tax / sold.gains) : '—'}</td>
             <td class="${tone(sold.kept)}"><b>${signedMoney(sold.kept, EUR)}</b></td>
@@ -82,4 +82,6 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
       Only this portfolio counts. We use annual savings rates and gross dividends before withholding.
       Losses offset gains, then up to 25% of dividends since 2018 (less in earlier years). Unused losses carry forward for four years.
     </p>`;
+
+   labelCells(section);
 }

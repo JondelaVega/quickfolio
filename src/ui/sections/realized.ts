@@ -1,7 +1,7 @@
 import { realizedByYear } from '../../domain/realized';
 import { esc } from '../dom';
 import { pct, tone } from '../format';
-import { realizedText, sub } from './common';
+import { labelCells, realizedText, sub } from './common';
 import type { RenderContext } from './context';
 
 /** Every sale's realized result, newest first, with per-year totals. */
@@ -58,4 +58,6 @@ export function renderRealized(section: HTMLElement, { s, fmt }: RenderContext):
         <tbody>${rows.join('')}</tbody>
       </table>
     </div>`;
+
+   labelCells(section);
 }

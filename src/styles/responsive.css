@@ -23,9 +23,13 @@
    td.row-actions {
       gap: 12px;
    }
-   .row-actions .btn-sm {
-      min-width: 44px;
-      height: 44px;
+   .topbar-actions,
+   .status,
+   .topbar-inner {
+      gap: 6px;
+   }
+   .status .segmented button {
+      padding-inline: 8px;
    }
    .topbar-inner,
    main {
@@ -60,5 +64,109 @@
    }
    #trend .segmented button {
       flex: 1;
+   }
+}
+
+#tax .hint {
+   margin-top: 10px;
+}
+@media (max-width: 900px) {
+   #tax .card-header,
+   #realized .card-header {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+   }
+   #tax .card-header .muted,
+   #realized .card-header .muted {
+      font-size: 13px;
+      line-height: 1.4;
+   }
+   .tax-totals {
+      display: grid;
+      gap: 6px;
+   }
+   .tax-totals .chip {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 3px 8px;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 14px;
+   }
+   .tax-totals .chip .muted {
+      grid-column: 1 / -1;
+      font-size: 12px;
+   }
+
+   /* Keep one table for both views, with the original headings available to screen readers. */
+   :is(table.tax, table.lots, table.realized, [data-layout='table'] table.holdings) {
+      display: block;
+      & thead {
+         position: absolute;
+         width: 1px;
+         height: 1px;
+         overflow: hidden;
+         clip-path: inset(50%);
+      }
+      & tbody {
+         display: block;
+      }
+      & tbody tr {
+         display: grid;
+         grid-template-columns: repeat(2, minmax(0, 1fr));
+         gap: 12px;
+         border-top: 1px solid var(--line);
+         padding: 14px 0;
+      }
+      & tbody tr td {
+         padding: 0;
+         text-align: left;
+         white-space: normal;
+         overflow-wrap: anywhere;
+         border: 0;
+      }
+      & td:not(.row-actions):not(:empty)::before {
+         display: block;
+         content: attr(data-label);
+         font-size: 12px;
+         font-weight: 500;
+         margin-bottom: 3px;
+         color: var(--muted);
+      }
+      & td:empty {
+         display: none;
+      }
+   }
+   table.tax tbody tr td:first-child,
+   [data-layout='table'] table.holdings tbody tr td:first-child,
+   table.realized td:nth-child(5),
+   table.lots td.row-actions {
+      grid-column: 1 / -1;
+   }
+   #tax table.tax tbody tr td:first-child::before,
+   #holdings table.holdings tbody tr td:first-child::before {
+      display: none;
+   }
+   [data-layout='table'] table.holdings .meter {
+      margin-left: 0;
+   }
+   table.tax td.tax-empty {
+      display: none;
+   }
+   table.tax tbody tr.tax-sell {
+      border-top: 2px solid var(--line-strong);
+   }
+   table.tax tbody tr.tax-sell td {
+      border-top: 0;
+   }
+   table.lots td.row-actions {
+      justify-content: flex-start;
+   }
+   table.lots .row-actions .btn {
+      flex: 1;
+   }
+   table.lots .row-actions .btn-danger {
+      flex: none;
    }
 }
