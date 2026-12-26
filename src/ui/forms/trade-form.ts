@@ -83,7 +83,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
     * Amounts of the trade being edited, as stored. The fields show a shorter figure; saving without a change
     * keeps these so an edit that only opens the form does not rewrite the ledger.
     */
-   let editStored: Pick<Trade, 'quantity' | 'unitPrice' | 'settled' | 'fees'> | undefined;
+   let editStored: Trade | undefined;
    /** Settled amount last written by the fee checkbox, so a later conversion starts from the stored figure. */
    let settledFromFees: number | undefined;
 
@@ -186,8 +186,8 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
    /** The form's amounts, or undefined while any required one is missing. */
    function readInput(): TradeInput | undefined {
-      const currency = draftQuote?.currency;
-      const stored = (field: keyof NonNullable<typeof editStored>, shown: string) =>
+      const currency = draftQuote?.currency ?? (symbolInput.value === editStored?.symbol ? editStored.currency : undefined);
+      const stored = (field: 'quantity' | 'unitPrice' | 'settled' | 'fees', shown: string) =>
          editStored && shown === amountField(editStored[field]) ? editStored[field] : Number(shown);
       const settledShown = settledInput.value;
       const settled =
@@ -240,6 +240,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
    /** Shows amounts, the rate they imply and, for a sale, the realized gain while the user types. */
    async function updatePreview(): Promise<void> {
+      const request = ++previewRequest;
       const currency = draftQuote?.currency;
       const quantity = Number(quantityInput.value);
       const unitPrice = Number(unitPriceInput.value);
@@ -259,7 +260,6 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       }
 
       const quote = draftQuote;
-      const request = ++previewRequest;
       const input = await beforeFees(entered, date);
 
       if (request !== previewRequest) {
@@ -401,7 +401,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       unitPriceInput.value = amountField(t.unitPrice);
       settledInput.value = amountField(t.settled);
       feesInput.value = amountField(t.fees);
-      editStored = { quantity: t.quantity, unitPrice: t.unitPrice, settled: t.settled, fees: t.fees };
+      editStored = t;
       settledFromFees = undefined;
       // Trades store the total before fees.
       inclFeesInput.checked = false;
@@ -465,36 +465,36 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
          return;
       }
 
+      const include = inclFeesInput.checked;
       const needsRate = entered.fees > 0 && entered.feeCurrency !== entered.settledIn && entered.feeCurrency !== entered.currency;
+
+      // Keep the old meaning until the conversion succeeds. Ignore a late quote after another edit.
+      inclFeesInput.checked = !include;
+      setSettledLabels();
+      const request = ++previewRequest;
       const ref = needsRate ? await ratesFor(entered, date, deps.rates).catch(() => undefined) : undefined;
 
-      if (needsRate && !ref) {
-         setStatus(`Could not get the ECB rates for ${date} to convert the fees.`, true);
-         void updatePreview();
-
+      if (request !== previewRequest) {
          return;
       }
 
-      // Going back on an edit restores the stored amount, so a tick and an untick leave the trade as it was.
-      if (!inclFeesInput.checked && editStored && settledInput.value === amountField(settledFromFees ?? NaN)) {
-         settledFromFees = undefined;
-         settledInput.value = amountField(editStored.settled);
-         settledTouched = true;
-         void updatePreview();
-
-         return;
-      }
-
-      const next = inclFeesInput.checked ? settledWithFees(entered, ref) : settledBeforeFees(entered, ref);
+      const next = include ? settledWithFees(entered, ref) : settledBeforeFees(entered, ref);
 
       if (next === undefined) {
-         setStatus(`The fees are more than the total ${side === 'buy' ? 'paid' : 'received'}.`, true);
+         setStatus(
+            needsRate && !ref
+               ? `Could not get the ECB rates for ${date} to convert the fees.`
+               : `The fees are more than the total ${side === 'buy' ? 'paid' : 'received'}.`,
+            true,
+         );
          void updatePreview();
 
          return;
       }
 
-      settledFromFees = next;
+      inclFeesInput.checked = include;
+      setSettledLabels();
+      settledFromFees = !include && editStored && amountField(next) === amountField(editStored.settled) ? editStored.settled : next;
       settledInput.value = amountField(next);
       settledTouched = true;
       void updatePreview();
@@ -506,6 +506,29 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
    async function submit(): Promise<void> {
       // The form may be cleared while this waits for the symbol and rates; the trade still replaces the one being edited.
       const replacing = editingId;
+      const original = editStored;
+      const draft = readInput();
+
+      // A no-op must not replace old totals, rates or a newer version saved in another tab.
+      if (
+         original &&
+         draft &&
+         !inclFeesInput.checked &&
+         original.date === dateInput.value &&
+         original.symbol === symbolInput.value &&
+         original.side === side &&
+         original.quantity === draft.quantity &&
+         original.unitPrice === draft.unitPrice &&
+         original.settled === draft.settled &&
+         original.settledIn === draft.settledIn &&
+         original.fees === draft.fees &&
+         original.feeCurrency === draft.feeCurrency
+      ) {
+         reset();
+
+         return;
+      }
+
       const quote = await resolveSymbol();
 
       if (!quote) {

@@ -622,6 +622,52 @@ describe('recording trades', () => {
       expect(storedPortfolio(page).trades.find((t) => t.id === 'x1')?.quantity).toBe(10);
    });
 
+   it.each([
+      ['buy', 'USD', 'AAPL', 102, 98, 122],
+      ['sell', 'USD', 'AAPL', 98, 102, 118],
+      ['buy', 'EUR', 'NOKIA.HE', 102, 98, 122],
+      ['sell', 'EUR', 'NOKIA.HE', 98, 102, 118],
+   ] as const)('converts the latest total and fees on a %s in %s', async (side, currency, symbol, total, changed, revised) => {
+      const fxRate = currency === 'USD' ? 1 : 1.25;
+      const buy = lot({ id: 'buy', symbol, currency, fxRate, quantity: 10, gross: 100, fees: 2, eurUsd: 1.25 });
+      const trades = [buy, { ...buy, side: 'sell', id: 'sell', date: '2026-03-03' }];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }) } });
+      const toggle = () => page.click('[name="settledInclFees"]');
+      const value = () => Number(page.$<HTMLInputElement>('[name="settled"]').value);
+
+      await page.click('[data-edit="' + side + '"]');
+      await toggle();
+      expect(value()).toBe(total);
+      await page.fill('#lot-form', { fees: '4' });
+      await toggle();
+      expect(value()).toBe(changed);
+      await page.fill('#lot-form', { settled: '120', fees: '2' });
+      await toggle();
+      expect(value()).toBe(revised);
+      await toggle();
+      expect(value()).toBe(120);
+
+      for (const fees of ['', '0']) {
+         await page.fill('#lot-form', { fees });
+         await toggle();
+         await toggle();
+         expect(value()).toBe(120);
+      }
+
+      await page.submit('#lot-form');
+      expect(storedPortfolio(page).trades.find((t) => t.id === side)?.settled).toBe(120);
+   });
+
+   it('keeps the original rate and every amount on an unchanged edit', async () => {
+      const buy = lot({ symbol: 'AAPL', quantity: 3, gross: 100, fees: 2, eurUsd: 1.25 });
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades: [buy], cash: {} }) } });
+
+      await page.click('[data-edit]');
+      await page.submit('#lot-form');
+      expect(page.$<HTMLElement>('#lot-cancel').hidden).toBe(true);
+      expect(storedPortfolio(page).trades[0]).toEqual(buy);
+   });
+
    it('converts an edited total when the fees box is ticked, and puts it back when unticked', async () => {
       const settled = 1194.7603833865812;
       const trade = {
