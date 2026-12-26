@@ -1,5 +1,5 @@
 import type { ExportMark } from '../backup/export';
-import { parsePortfolio, parseSnapshots } from '../backup/schema';
+import { parsePortfolio, parseSnapshots, parseTaxPaid } from '../backup/schema';
 import type { StoredChange } from '../backup/stored';
 import { isCurrencyCode, isIsoDate, isSymbol } from '../domain/codes';
 import { message } from '../domain/errors';
@@ -50,9 +50,34 @@ function keptCopies(): KeptCopy[] {
    return [{ data: stored }];
 }
 
+/** Stored next to the portfolio, so the amounts survive a save by a version that doesn't know them. */
+const copyTaxPaid = ({ taxPaid }: Portfolio) => writeText(KEYS.taxPaid, taxPaid && JSON.stringify(taxPaid));
+
+/**
+ * Reads a stored portfolio, taking `taxPaid` from its copy when the portfolio has none. This version
+ * updates both together, so only an older version can have dropped it. Throws when the portfolio is unreadable.
+ */
+function readPortfolio(raw: string): { portfolio: Portfolio; restored: boolean } {
+   const portfolio = parsePortfolio(JSON.parse(raw));
+
+   if (!portfolio.taxPaid) {
+      try {
+         const taxPaid = parseTaxPaid(readJson(KEYS.taxPaid));
+
+         if (taxPaid) {
+            return { portfolio: { ...portfolio, taxPaid }, restored: true };
+         }
+      } catch {
+         // A damaged copy must not keep the trades from loading.
+      }
+   }
+
+   return { portfolio, restored: false };
+}
+
 export interface LoadedPortfolio {
    portfolio: Portfolio;
-   /** Why the stored portfolio couldn't be loaded, for a banner. */
+   /** What went wrong with the stored portfolio, for a banner. */
    error?: string;
    /**
     * Set when the unreadable portfolio could not be copied aside (storage
@@ -73,7 +98,19 @@ export function loadPortfolio(raw = readText(KEYS.portfolio)): LoadedPortfolio {
    }
 
    try {
-      return { portfolio: parsePortfolio(JSON.parse(raw)) };
+      const { portfolio, restored } = readPortfolio(raw);
+
+      // Amounts stored before the copy existed get one now, not only at the next save.
+      if (portfolio.taxPaid) {
+         attempt(() => copyTaxPaid(portfolio));
+      }
+
+      return restored
+         ? {
+              portfolio,
+              error: 'An older version of the app dropped the tax paid you had entered. It was restored from a copy; check the amounts.',
+           }
+         : { portfolio };
    } catch (e) {
       const reason = message(e);
       const copies = keptCopies();
@@ -155,7 +192,7 @@ export function loadSavedElsewhere(key: string | null, portfolioText?: string | 
          const raw = portfolioText === undefined ? readText(KEYS.portfolio) : portfolioText;
 
          try {
-            return raw ? { portfolio: parsePortfolio(JSON.parse(raw)) } : undefined;
+            return raw ? { portfolio: readPortfolio(raw).portfolio } : undefined;
          } catch {
             return undefined;
          }
@@ -257,6 +294,11 @@ export function createSave({
 
          const write = () => {
             const raw = JSON.stringify(data);
+
+            // The copy goes first: other tabs read it when the portfolio's write is announced.
+            if (what === 'portfolio' && latest.portfolio) {
+               copyTaxPaid(latest.portfolio);
+            }
 
             writeText(key, raw);
 

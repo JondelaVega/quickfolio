@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSave, loadMarket, loadPortfolio, saveMarket } from './repositories';
+import { createSave, loadMarket, loadPortfolio, loadSavedElsewhere, saveMarket } from './repositories';
 import { KEYS } from './storage';
 
 /** An in-memory stand-in for the browser's localStorage, refusing writes past `quota` characters. */
@@ -168,5 +168,44 @@ describe('createSave', () => {
       store.delete('filler');
       expect(save({})).toEqual({ ok: true });
       expect(storedCash(store)).toBe(1);
+   });
+});
+
+describe('tax paid after a visit to an older version', () => {
+   const filed = { trades: [], cash: { EUR: 10 }, taxPaid: { 2024: 451.55 } };
+   // Versions before export format 3 load only the trades and cash, and write back only those.
+   const olderSave = (data: Map<string, string>) => data.set(KEYS.portfolio, JSON.stringify({ trades: [], cash: { EUR: 20 } }));
+
+   it('brings back the amounts the older version dropped, and says so', () => {
+      const data = useStorage({});
+
+      createSave({ market: () => undefined })({ portfolio: filed });
+      olderSave(data);
+
+      const { portfolio, error } = loadPortfolio();
+
+      expect(portfolio).toEqual({ ...filed, cash: { EUR: 20 } });
+      expect(error).toContain('older version');
+      expect(loadSavedElsewhere(KEYS.portfolio)?.portfolio?.taxPaid).toEqual(filed.taxPaid);
+   });
+
+   it('copies amounts already stored as soon as they are loaded', () => {
+      const data = useStorage({ [KEYS.portfolio]: JSON.stringify(filed) });
+
+      expect(loadPortfolio().error).toBeUndefined();
+      olderSave(data);
+      expect(loadPortfolio().portfolio.taxPaid).toEqual(filed.taxPaid);
+   });
+
+   it('does not bring back amounts removed in this version, nor a damaged copy', () => {
+      const data = useStorage({});
+      const save = createSave({ market: () => undefined });
+
+      save({ portfolio: filed });
+      save({ portfolio: { trades: [], cash: { EUR: 10 } } });
+      expect(loadPortfolio()).toEqual({ portfolio: { trades: [], cash: { EUR: 10 } } });
+
+      data.set('quickfolio:tax-paid:v1', '{"2024":"x"}');
+      expect(loadPortfolio()).toEqual({ portfolio: { trades: [], cash: { EUR: 10 } } });
    });
 });

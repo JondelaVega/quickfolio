@@ -122,7 +122,7 @@ export function parsePortfolio(data: unknown): Portfolio {
 }
 
 /** Tax paid per year: absent in files written before it existed; never malformed in those that have it. */
-function parseTaxPaid(data: unknown): Record<string, number> | undefined {
+export function parseTaxPaid(data: unknown): Record<string, number> | undefined {
    if (data === undefined) {
       return undefined;
    }

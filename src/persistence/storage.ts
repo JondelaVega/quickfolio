@@ -4,6 +4,8 @@ export const KEYS = {
    portfolio: 'quickfolio:portfolio:v1',
    /** A stored portfolio that failed validation, kept verbatim so starting empty never destroys it. */
    unreadablePortfolio: 'quickfolio:portfolio:v1:unreadable',
+   /** A copy of the portfolio's `taxPaid`: versions before it existed drop it when they save the portfolio. */
+   taxPaid: 'quickfolio:tax-paid:v1',
    market: 'quickfolio:market:v1',
    snapshots: 'quickfolio:snapshots:v1',
    range: 'quickfolio:range',
