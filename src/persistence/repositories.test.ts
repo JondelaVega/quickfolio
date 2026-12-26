@@ -133,6 +133,18 @@ describe('createSave', () => {
    };
    const portfolio = (cash: number) => ({ trades: [], cash: { EUR: cash } });
 
+   it('keeps the first tab’s saves when a stale tab writes or retries', () => {
+      const storage = useStorage({ [KEYS.portfolio]: JSON.stringify(portfolio(10)) });
+      const first = createSave({ market: () => market });
+      const stale = createSave({ market: () => market });
+
+      expect(first({ portfolio: portfolio(20) })).toEqual({ ok: true });
+      expect(stale({ portfolio: portfolio(30) })).toEqual({ ok: false, reason: 'conflict' });
+      expect(first({ portfolio: portfolio(40) })).toEqual({ ok: true });
+      expect(stale({ snapshots: [] })).toEqual({ ok: false, reason: 'conflict' });
+      expect(storedCash(storage)).toBe(40);
+   });
+
    it('makes room for the portfolio by giving up the price history', () => {
       // Storage holds the full cache with almost nothing to spare.
       const cached = JSON.stringify(market);

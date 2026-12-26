@@ -26,6 +26,9 @@ export function saveErrorText(result: SaveResult): string | undefined {
    }
 
    switch (result.reason) {
+      case 'conflict':
+         return 'Cannot verify your portfolio against another tab. Export your edits before reloading.';
+
       case 'protected':
          return (
             'Changes to trades and cash are not being saved: your earlier saved trades could not be read, ' +

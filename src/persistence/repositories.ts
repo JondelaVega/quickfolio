@@ -67,9 +67,7 @@ export interface LoadedPortfolio {
  * list under `KEYS.unreadablePortfolio`, which only ever grows; if even that
  * can't be written, `protect` asks for the original to be left alone.
  */
-export function loadPortfolio(): LoadedPortfolio {
-   const raw = readText(KEYS.portfolio);
-
+export function loadPortfolio(raw = readText(KEYS.portfolio)): LoadedPortfolio {
    if (!raw) {
       return { portfolio: { trades: [], cash: {} } };
    }
@@ -151,10 +149,10 @@ export const saveBackupReminderDismissed = (dismissed: boolean): void => {
  * is undefined too: this tab's trades are never swapped for an empty ledger, and the next tab to start
  * sets the unreadable copy aside.
  */
-export function loadSavedElsewhere(key: string | null): StoredChange | undefined {
+export function loadSavedElsewhere(key: string | null, portfolioText?: string | null): StoredChange | undefined {
    switch (key) {
       case KEYS.portfolio: {
-         const raw = readText(KEYS.portfolio);
+         const raw = portfolioText === undefined ? readText(KEYS.portfolio) : portfolioText;
 
          try {
             return raw ? { portfolio: parsePortfolio(JSON.parse(raw)) } : undefined;
@@ -200,7 +198,9 @@ export function saveMarket(market: MarketData): void {
 
 /** What a save stored: the shape of the app's `SaveResult`, which `main.ts` checks when it wires storage in. */
 export type SaveOutcome =
-   { ok: true } | { ok: false; reason: 'full'; unsaved: ('portfolio' | 'snapshots')[] } | { ok: false; reason: 'protected' };
+   | { ok: true }
+   | { ok: false; reason: 'full'; unsaved: ('portfolio' | 'snapshots')[] }
+   | { ok: false; reason: 'protected' | 'conflict' };
 
 /** Writes the trades and cash or the daily history in `change`, and whatever an earlier save couldn't store. */
 export type Save = (change: Pick<StoredChange, 'portfolio' | 'snapshots'>) => SaveOutcome;
@@ -219,7 +219,9 @@ export type Save = (change: Pick<StoredChange, 'portfolio' | 'snapshots'>) => Sa
 export function createSave({
    protectPortfolio = false,
    market,
+   version = { raw: readText(KEYS.portfolio) },
 }: {
+   version?: { raw: string | null };
    protectPortfolio?: boolean;
    market: () => MarketData | undefined;
 }): Save {
@@ -228,6 +230,15 @@ export function createSave({
    const latest: Pick<StoredChange, 'portfolio' | 'snapshots'> = {};
 
    return (change) => {
+      // A storage event can arrive after this save. Compare the exact bytes loaded or adopted, including legacy formats.
+      try {
+         if (!protectPortfolio && readText(KEYS.portfolio) !== version.raw) {
+            return { ok: false, reason: 'conflict' };
+         }
+      } catch {
+         return { ok: false, reason: 'conflict' };
+      }
+
       if (change.portfolio) {
          latest.portfolio = change.portfolio;
       }
@@ -244,7 +255,15 @@ export function createSave({
             return;
          }
 
-         const write = () => writeJson(key, data);
+         const write = () => {
+            const raw = JSON.stringify(data);
+
+            writeText(key, raw);
+
+            if (what === 'portfolio') {
+               version.raw = raw;
+            }
+         };
          let ok = attempt(write);
 
          if (!ok && !shrunk) {

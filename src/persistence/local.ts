@@ -1,7 +1,8 @@
 // The browser-storage implementation of the app's storage ports (`PortfolioRepository` and `MarketCache` in
 // app/ports.ts). Both share one storage quota, so they are made together: the portfolio can take the market
-// cache's room when storage is full, and write back as much of the cache as still fits. Storage answers at
-// once, so every promise is already settled, and writes happen in the order they were asked for.
+// cache's room when storage is full, and write back as much of the cache as still fits.
+// Web Locks serialize the comparison and write across tabs where supported.
+import { KEYS, readText } from './storage';
 import type { Stored, StoredChange } from '../backup/stored';
 import type { MarketData } from '../domain/market';
 import type { Portfolio } from '../domain/types';
@@ -24,7 +25,8 @@ export function createLocalPersistence() {
    // The market data last loaded or saved, to write back after the portfolio took the cache's room.
    let market: MarketData | undefined;
    // Made by `load`, which finds out whether the stored portfolio must be protected.
-   let save: Save = createSave({ market: () => market });
+   const version = { raw: null as string | null };
+   let save: Save;
    let keepAsked = false;
 
    // Browsers may clear a site's storage when the disk runs low. Once there is something to lose, ask for
@@ -39,11 +41,35 @@ export function createLocalPersistence() {
       (navigator.storage as Partial<StorageManager> | undefined)?.persist?.().catch(() => undefined);
    }
 
+   function write(change: StoredChange): SaveOutcome {
+      const outcome = save(change);
+
+      if (!outcome.ok && outcome.reason === 'conflict') {
+         return outcome;
+      }
+
+      // The backup state is a convenience: without room it is skipped, and the reminder shows again after a reload.
+      if ('lastExport' in change) {
+         saveLastExport(change.lastExport);
+      }
+
+      if (change.backupReminderDismissed !== undefined) {
+         saveBackupReminderDismissed(change.backupReminderDismissed);
+      }
+
+      if (change.portfolio) {
+         keepStorage(change.portfolio);
+      }
+
+      return outcome;
+   }
+
    const repository = {
       load(): Promise<Stored & { warning?: string }> {
-         const { portfolio, error, protect } = loadPortfolio();
+         version.raw = readText(KEYS.portfolio);
+         const { portfolio, error, protect } = loadPortfolio(version.raw);
 
-         save = createSave({ protectPortfolio: protect, market: () => market });
+         save = createSave({ version, protectPortfolio: protect, market: () => market });
          keepStorage(portfolio);
 
          return Promise.resolve({
@@ -55,29 +81,25 @@ export function createLocalPersistence() {
          });
       },
 
-      save(change: StoredChange): Promise<SaveOutcome> {
-         const outcome = save(change);
+      async save(change: StoredChange): Promise<SaveOutcome> {
+         const locks = navigator.locks as LockManager | undefined;
 
-         // The backup state is a convenience: without room it is skipped, and the reminder shows again after a reload.
-         if ('lastExport' in change) {
-            saveLastExport(change.lastExport);
+         try {
+            return locks ? await locks.request(KEYS.portfolio, () => write(change)) : write(change);
+         } catch {
+            return { ok: false, reason: 'conflict' };
          }
-
-         if (change.backupReminderDismissed !== undefined) {
-            saveBackupReminderDismissed(change.backupReminderDismissed);
-         }
-
-         if (change.portfolio) {
-            keepStorage(change.portfolio);
-         }
-
-         return Promise.resolve(outcome);
       },
 
       /** The browser announces a write to every other tab of the same address, never to the tab that made it. */
       onSavedElsewhere(listener: (change: StoredChange) => void): () => void {
          const announced = (event: StorageEvent) => {
-            const change = loadSavedElsewhere(event.key);
+            const raw = event.key === KEYS.portfolio ? readText(KEYS.portfolio) : null;
+            const change = loadSavedElsewhere(event.key, raw);
+
+            if (change?.portfolio) {
+               version.raw = raw;
+            }
 
             if (change) {
                listener(change);

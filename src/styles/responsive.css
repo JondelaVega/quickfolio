@@ -20,6 +20,13 @@
    }
 }
 @media (max-width: 520px) {
+   td.row-actions {
+      gap: 12px;
+   }
+   .row-actions .btn-sm {
+      min-width: 44px;
+      height: 44px;
+   }
    .topbar-inner,
    main {
       padding-left: 16px;

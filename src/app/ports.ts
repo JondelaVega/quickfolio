@@ -29,7 +29,7 @@ export type SaveResult =
    /** No room: `unsaved` is kept for this visit only, and is saved again with every later save. */
    | { ok: false; reason: 'full'; unsaved: ('portfolio' | 'snapshots')[] }
    /** The stored portfolio couldn't be read, nor set aside, so it is never saved over. */
-   | { ok: false; reason: 'protected' };
+   | { ok: false; reason: 'protected' | 'conflict' };
 
 /** Keeps the data that can't be fetched again. Implementations may be slow, so everything is asynchronous. */
 export interface PortfolioRepository {

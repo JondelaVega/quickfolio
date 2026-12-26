@@ -467,9 +467,19 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       deps.refresh();
    }
 
+   const submitButton = $<HTMLButtonElement>('#lot-submit');
+
    form.addEventListener('submit', (event) => {
       event.preventDefault();
-      void submit();
+
+      if (submitButton.disabled) {
+         return;
+      }
+
+      submitButton.disabled = true;
+      void submit().finally(() => {
+         submitButton.disabled = false;
+      });
    });
 
    $('#lots').addEventListener('click', (event) => {

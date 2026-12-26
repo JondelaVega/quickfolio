@@ -397,6 +397,29 @@ describe('the tax estimate', () => {
 });
 
 describe('recording trades', () => {
+   it('preserves trades saved in another tab and warns instead of replacing them', async () => {
+      const page = await open();
+      const newer = JSON.stringify({ trades: [...LOTS, ...SALES, { ...LOTS[0], id: 'other' }], cash: {} });
+
+      page.storage.setItem(KEYS.portfolio, newer);
+      await page.click('[data-delete="s1"]');
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(newer);
+      expect(warnings(page).join()).toContain('another tab');
+   });
+
+   it('ignores a second submit while preparing a trade', async () => {
+      const page = await open();
+
+      await page.fill('#lot-form', { symbol: 'NOKIA.HE', date: '2026-11-02', quantity: '2', unitPrice: '5.10' });
+      const first = page.submit('#lot-form');
+      const button = page.$<HTMLButtonElement>('#lot-submit');
+
+      expect(button.disabled).toBe(true);
+      await Promise.all([first, page.submit('#lot-form')]);
+      expect(storedPortfolio(page).trades).toHaveLength(8);
+      expect(button.disabled).toBe(false);
+   });
+
    it('records a sale, previewing the gain against the purchase it is matched with', async () => {
       const page = await open();
 
@@ -429,6 +452,7 @@ describe('recording trades', () => {
       await page.fill('#lot-form', { symbol: 'NOKIA.HE', date: '2026-11-02', quantity: '600', unitPrice: '5.10' });
       await page.submit('#lot-form');
 
+      expect(page.$<HTMLButtonElement>('#lot-submit').disabled).toBe(false);
       expect(page.text('#lot-status')).toBe('On 2026-11-02 you held only 500 NOKIA.HE shares.');
       expect(page.$('#lot-status').classList.contains('error')).toBe(true);
       expect(storedPortfolio(page).trades).toHaveLength(7);

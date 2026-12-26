@@ -53,7 +53,7 @@ Trades, cash, the daily history and your display choices are stored in the brows
 
 Once there's something to lose, the app asks the browser to keep its storage even when the disk runs low. The browser decides, and Firefox may ask you. Nothing protects it from **Clear site data** or a profile reset, so the export is your backup. The Backup panel shows when you last exported and whether anything changed since. If changes have gone unexported for two weeks, or you've never exported, a banner says so. Once dismissed it doesn't come back; the Backup panel keeps showing the state.
 
-The app can be open in several tabs at once. A change made in one shows up in the others, so none of them saves an older copy over it.
+The app can be open in several tabs at once. Each tab picks up saved changes. If you edit before a change arrives, the app checks the saved copy before writing. If it differs, export your edits before reloading. Browsers without Web Locks can still race on simultaneous saves.
 
 Data saved under one address isn't visible under another. That's why the port is fixed and the server won't start on a different one. To move to another machine or browser, or just to keep a backup, use **Export JSON** there and **Import JSON** on the other side. Imports read every file version the app has ever written. The backup reminder uses the export time in your local time zone. Older backups that record only a date keep that date.
 
@@ -71,6 +71,8 @@ Display choices (currency, theme, layout, chart range, hide amounts, transaction
 ### Recording trades
 
 <img src="docs/screenshots/record-sale.png" alt="The trade form recording a sale, with a live preview of proceeds, fees and the realized gain against the purchase it is matched with" />
+
+Save is disabled while the app looks up the price and exchange rates.
 
 Enter each trade as it appears on the broker's confirmation:
 - **Units and price per unit**, in the instrument's own currency.
