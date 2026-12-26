@@ -32,3 +32,20 @@ export function labelCells(section: HTMLElement): void {
       });
    }
 }
+
+/** Browsers differ on whether a decimal keyboard can type a comma into a number input. */
+export function readRate(input: HTMLInputElement): number | undefined {
+   const text = input.value.trim().replace(',', '.');
+   const rate = Number(text);
+
+   if (!/^(?:\d+\.?\d*|\.\d+)$/.test(text) || !Number.isFinite(rate) || rate <= 0) {
+      input.setCustomValidity('Enter a positive rate, for example 1.25 or 1,25.');
+      input.reportValidity();
+
+      return undefined;
+   }
+
+   input.setCustomValidity('');
+
+   return rate;
+}

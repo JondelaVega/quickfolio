@@ -128,6 +128,7 @@ const storedPortfolio = (page: Page) =>
       trades: Pick<Trade, 'id' | 'quantity' | 'settled' | 'eurUsd'>[];
       cash: Record<string, number>;
       taxPaid?: Record<string, number>;
+      dayRates?: Record<string, number>;
    };
 
 /** Each holding as [symbol, shares], in table order; cash is left out. */
@@ -362,8 +363,10 @@ describe('the tax estimate', () => {
 
       expect(page.$$('[data-day-rate]').length).toBeGreaterThan(0);
 
-      while (page.$$('[data-day-rate]').length) {
-         const day = page.$<HTMLInputElement>('[data-day-rate]');
+      const count = page.$$('[data-day-rate]').length;
+
+      for (let i = 0; i < count; i++) {
+         const day = page.$<HTMLInputElement>('[data-day-rate][value=""]');
          const button = day.closest('.rate-gap')!.querySelector('button')!;
 
          day.value = '0.8';
@@ -374,6 +377,43 @@ describe('the tax estimate', () => {
 
       expect(Object.values(saved.dayRates)).toContain(0.8);
       expect(page.text('#tax')).not.toContain("today's rate");
+   });
+
+   it('accepts comma rates, allows corrections and restores automatic rates on request', async () => {
+      const buy = lot({ symbol: 'AAPL', quantity: 10, gross: 1000, date: '2024-01-03' });
+      const page = await open({
+         storage: { [KEYS.portfolio]: JSON.stringify({ trades: [buy], cash: {} }), [KEYS.tax]: 'ES' },
+         market: (market) => market.failFxHistory(),
+      });
+      const key = page.$<HTMLInputElement>('[data-day-rate]').dataset.dayRate!;
+      const enter = async (target: Page, selector: string, button: string, value: string) => {
+         target.$<HTMLInputElement>(selector).value = value;
+         await target.click(button);
+      };
+
+      await enter(page, '[data-rate-trade]', '[data-set-rate]', '1,20');
+      expect(storedPortfolio(page).trades[0]!.eurUsd).toBe(1.2);
+      await enter(page, '[data-rate-trade]', '[data-set-rate]', '1.25');
+      await enter(page, '[data-day-rate]', '[data-set-day-rate]', '0,7');
+      await enter(page, `[data-day-rate="${key}"]`, `[data-set-day-rate="${key}"]`, '0,8');
+      expect(storedPortfolio(page).dayRates).toEqual({ [key]: 0.8 });
+      await page.click('[data-edit]');
+      await page.fill('#lot-form', { fees: '3' });
+      await page.submit('#lot-form');
+      expect(storedPortfolio(page).trades[0]!.eurUsd).toBe(1.25);
+
+      const next = await reload(page);
+
+      expect(storedPortfolio(next).trades[0]!.eurUsd).toBe(1.25);
+      expect(storedPortfolio(next).dayRates).toEqual({ [key]: 0.8 });
+      expect(next.text('#tax')).toContain('EUR per 1 USD');
+      expect(next.text('#lots')).toContain('USD per 1 EUR');
+      await next.click('[data-clear-rate]');
+      expect(storedPortfolio(next).trades[0]!.eurUsd).not.toBe(1.25);
+      await next.click('[data-clear-day-rate]');
+      expect(storedPortfolio(next).dayRates).toBeUndefined();
+      expect(next.storage.getItem(KEYS.dayRates)).toBeNull();
+      expect(next.text('#tax')).not.toContain("today's rate");
    });
 
    it('labels the estimate, separates deferred losses and masks them with the rest of the portfolio', async () => {

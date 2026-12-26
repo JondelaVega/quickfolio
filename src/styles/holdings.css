@@ -158,6 +158,24 @@ td.row-actions {
    align-items: center;
    margin-top: 6px;
 }
+.rate-editor summary {
+   cursor: pointer;
+   min-height: 44px;
+   align-content: center;
+}
+.lots .rate-gap {
+   max-width: 13rem;
+   white-space: normal;
+}
+.rate-gap label {
+   display: grid;
+   gap: 4px;
+   text-align: left;
+}
+.rate-gap .btn {
+   min-height: 44px;
+   white-space: normal;
+}
 .rate-gap input {
    width: 7.5rem;
    min-height: 44px;

@@ -125,24 +125,41 @@ function allocation(moves: RenderContext['repurchaseMoves'], fmt: RenderContext[
 function rateGaps(holdings: RenderContext['full']['holdings'], state: RenderContext['state'], fmt: RenderContext['fmt']): string {
    const missing = dividendsMissingRate(holdings, state.market.fxHistory ?? {}, state.market.fx, state.portfolio.dayRates);
 
-   if (!missing.length) {
+   const saved = Object.entries(state.portfolio.dayRates ?? {});
+
+   if (!missing.length && !saved.length) {
       return '';
    }
 
+   const editor = (key: string, label: string, value?: number) => {
+      const clear =
+         value === undefined
+            ? ''
+            : `<button type="button" class="btn btn-sm" data-clear-day-rate="${esc(key)}">Use automatic rate</button>`;
+
+      return `<div class="rate-gap">
+         <span>${label}</span>
+         <label>EUR per 1 ${esc(key.slice(11))}
+           <input data-day-rate="${esc(key)}" type="text" inputmode="decimal" value="${value ?? ''}" />
+         </label>
+         <button type="button" class="btn btn-sm" data-set-day-rate="${esc(key)}">Set day rate</button>${clear}
+      </div>`;
+   };
    const rows = missing
-      .map((d) => {
-         const key = `${d.date}:${d.currency}`;
-
-         return `<div class="rate-gap">
-           <span>${esc(d.date)} · <b>${esc(d.symbol)}</b> · ${fmt.money(d.amountLocal, d.currency)}</span>
-           <span class="muted">today's rate</span>
-           <input data-day-rate="${esc(key)}" type="number" step="any" min="0" inputmode="decimal"
-             aria-label="EUR per 1 ${esc(d.currency)} on ${esc(d.date)}" />
-           <button type="button" class="btn btn-sm" data-set-day-rate="${esc(key)}">Set day rate</button>
-         </div>`;
-      })
+      .map((d) =>
+         editor(
+            `${d.date}:${d.currency}`,
+            `${esc(d.date)} · <b>${esc(d.symbol)}</b> · ${fmt.money(d.amountLocal, d.currency)} · today's rate`,
+         ),
+      )
       .join('');
+   const overrides = saved.map(([key, value]) => editor(key, esc(key.slice(0, 10)), value)).join('');
 
-   return `<p class="hint">These dividends use today's exchange rate because the ECB rate for their date is not loaded.
-     Enter the rate of that day to fix the estimate.</p>${rows}`;
+   return (
+      (rows ? `<p class="hint">These dividends use today's rate until the ECB history loads or you set a day rate.</p>${rows}` : '') +
+      (overrides
+         ? `<p class="hint">Your rates apply to all dividends in that currency on that date, even after ECB rates load.</p>
+         ${overrides}`
+         : '')
+   );
 }

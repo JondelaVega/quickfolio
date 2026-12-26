@@ -7,6 +7,7 @@ import { $ } from './dom';
 import { createFormat } from './format';
 import { renderAllocationSection } from './sections/allocation';
 import type { RenderContext } from './sections/context';
+import { readRate } from './sections/common';
 import { renderHoldings } from './sections/holdings';
 import { renderRealized } from './sections/realized';
 import { renderStatus } from './sections/status';
@@ -76,14 +77,15 @@ export function mountDashboard(store: AppStore, actions: { refresh: () => void; 
    });
 
    $('#tax').addEventListener('click', (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-set-day-rate]');
-      const key = button?.dataset.setDayRate;
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-set-day-rate], [data-clear-day-rate]');
+      const clear = button?.dataset.clearDayRate;
+      const key = clear ?? button?.dataset.setDayRate;
       const input = button?.closest('.rate-gap')?.querySelector<HTMLInputElement>('[data-day-rate]');
-      const rate = Number(input?.value);
+      const rate = input && !clear ? readRate(input) : undefined;
       const date = key?.slice(0, 10);
       const currency = key?.slice(11);
 
-      if (date && currency && rate > 0) {
+      if (date && currency && (clear || rate !== undefined)) {
          setDayRate(store, date, currency, rate);
       }
    });

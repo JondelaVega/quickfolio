@@ -129,6 +129,26 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       $('#settled-incl-label').textContent = SETTLED_LABEL[side].checkbox;
    }
 
+   /** A USD trade settled in USD can carry a rate entered by hand. Keep it when editing the same day's amounts. */
+   function rateSource(input: TradeInput, date: string): TradeFormDeps['rates'] {
+      const current = store.get().portfolio.trades.find((t) => t.id === editingId);
+      const eurUsd = current?.eurUsd;
+
+      if (
+         current &&
+         eurUsd &&
+         current.symbol === symbolInput.value &&
+         current.date === date &&
+         current.settledIn === BASE &&
+         input.currency === BASE &&
+         input.settledIn === BASE
+      ) {
+         return { getReferenceRates: () => Promise.resolve({ eurUsd, usdPerUnit: 1 }) };
+      }
+
+      return deps.rates;
+   }
+
    /**
     * The form's amounts with the total taken back to before fees when it includes them, as the trade is stored.
     * A string says why that isn't possible.
@@ -140,7 +160,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
       // Fees in a third currency are converted at the ECB rate; the others need no rate.
       const needsRate = input.fees > 0 && input.feeCurrency !== input.settledIn && input.feeCurrency !== input.currency;
-      const ref = needsRate ? await ratesFor(input, date, deps.rates).catch(() => undefined) : undefined;
+      const ref = needsRate ? await ratesFor(input, date, rateSource(input, date)).catch(() => undefined) : undefined;
 
       if (needsRate && !ref) {
          return `Could not get the ECB rates for ${date} to convert the fees.`;
@@ -273,7 +293,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
          return;
       }
 
-      const ref = await ratesFor(input, date, deps.rates).catch(() => undefined);
+      const ref = await ratesFor(input, date, rateSource(input, date)).catch(() => undefined);
 
       if (request !== previewRequest) {
          return;
@@ -472,7 +492,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       inclFeesInput.checked = !include;
       setSettledLabels();
       const request = ++previewRequest;
-      const ref = needsRate ? await ratesFor(entered, date, deps.rates).catch(() => undefined) : undefined;
+      const ref = needsRate ? await ratesFor(entered, date, rateSource(entered, date)).catch(() => undefined) : undefined;
 
       if (request !== previewRequest) {
          return;
@@ -548,7 +568,12 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
          return setStatus(input, true);
       }
 
-      const result = await prepareTrade(store.get(), { input, quote, date, replacing }, replacing ?? crypto.randomUUID(), deps.rates);
+      const result = await prepareTrade(
+         store.get(),
+         { input, quote, date, replacing },
+         replacing ?? crypto.randomUUID(),
+         rateSource(input, date),
+      );
 
       if ('problem' in result) {
          return setStatus(problemMessage(result.problem, quote.symbol, input, date), true);

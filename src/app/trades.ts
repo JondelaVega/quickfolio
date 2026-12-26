@@ -187,8 +187,8 @@ export function setTaxPaid(store: AppStore, year: string, amount: number | undef
 }
 
 /** Records EUR/USD on a trade that was saved without it, so EUR figures stop using today's rate. */
-export function setTradeEurUsd(store: AppStore, id: string, eurUsd: number): void {
-   if (!(eurUsd > 0) || !Number.isFinite(eurUsd)) {
+export function setTradeEurUsd(store: AppStore, id: string, eurUsd: number | undefined): void {
+   if (eurUsd !== undefined && (!(eurUsd > 0) || !Number.isFinite(eurUsd))) {
       return;
    }
 
@@ -202,15 +202,27 @@ export function setTradeEurUsd(store: AppStore, id: string, eurUsd: number): voi
 }
 
 /** Records EUR per 1 unit of `currency` on `date` for dividends whose ECB rate is not loaded. */
-export function setDayRate(store: AppStore, date: string, currency: string, eurPerUnit: number): void {
-   if (!(eurPerUnit > 0) || !Number.isFinite(eurPerUnit)) {
+export function setDayRate(store: AppStore, date: string, currency: string, eurPerUnit: number | undefined): void {
+   if (eurPerUnit !== undefined && (!(eurPerUnit > 0) || !Number.isFinite(eurPerUnit))) {
       return;
    }
 
    store.update((s) => {
-      const dayRates = { ...s.portfolio.dayRates, [`${date}:${currency}`]: eurPerUnit };
+      const key = `${date}:${currency}`;
+      const dayRates = { ...s.portfolio.dayRates };
+      const portfolio: Portfolio = { ...s.portfolio, dayRates };
 
-      return { ...s, portfolio: { ...s.portfolio, dayRates } };
+      if (eurPerUnit === undefined) {
+         delete dayRates[key];
+
+         if (!Object.keys(dayRates).length) {
+            delete portfolio.dayRates;
+         }
+      } else {
+         dayRates[key] = eurPerUnit;
+      }
+
+      return { ...s, portfolio };
    });
 }
 
