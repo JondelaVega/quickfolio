@@ -79,13 +79,24 @@ function replacements(buys: Purchase[], date: string): Purchase[] {
    return eligible;
 }
 
+/** How one sale's deferred loss was assigned. Amounts are in the same currency as the holding valuation. */
+export interface RepurchaseMove {
+   saleId: string;
+   symbol: string;
+   date: string;
+   deferred: number;
+   released: number;
+   assigned: { buyDate: string; shares: number; amount: number }[];
+}
+
 /**
  * Ley 35/2006 art. 33.5.f. Treat each symbol as one class of eligible listed shares.
  * Assign replacement capacity once, in date order. The change in outstanding losses each year
  * adjusts taxable gains only. The ledger, sale proceeds and economic gains stay untouched.
  */
-export function repurchaseAdjustments(holdings: Holding[]): Record<number, number> {
+export function repurchaseLedger(holdings: Holding[]): { changes: Record<number, number>; moves: RepurchaseMove[] } {
    const changes: Record<number, number> = {};
+   const moves: RepurchaseMove[] = [];
 
    for (const holding of holdings) {
       const buys: Purchase[] = holding.positions.map((position) => ({ position, available: position.shares, blocked: [] }));
@@ -96,10 +107,23 @@ export function repurchaseAdjustments(holdings: Holding[]): Record<number, numbe
          const { losses, released } = dispose(sale, byTrade);
 
          if (!losses.length) {
+            if (released > 1e-8) {
+               moves.push({
+                  saleId: sale.trade.id,
+                  symbol: holding.symbol,
+                  date: sale.trade.date,
+                  deferred: 0,
+                  released,
+                  assigned: [],
+               });
+            }
+
             continue;
          }
 
          let adjustment = -released;
+         let deferred = 0;
+         const assigned: RepurchaseMove['assigned'] = [];
          const candidates = replacements(buys, sale.trade.date);
 
          for (const loss of losses) {
@@ -111,6 +135,8 @@ export function repurchaseAdjustments(holdings: Holding[]): Record<number, numbe
                   buy.available -= shares;
                   loss.shares -= shares;
                   adjustment += shares * loss.perShare;
+                  deferred += shares * loss.perShare;
+                  assigned.push({ buyDate: buy.position.buy.date, shares, amount: shares * loss.perShare });
                }
 
                if (loss.shares <= SHARE_EPSILON) {
@@ -120,8 +146,23 @@ export function repurchaseAdjustments(holdings: Holding[]): Record<number, numbe
          }
 
          changes[year] = (changes[year] ?? 0) + adjustment;
+
+         if (deferred > 1e-8 || released > 1e-8) {
+            moves.push({
+               saleId: sale.trade.id,
+               symbol: holding.symbol,
+               date: sale.trade.date,
+               deferred,
+               released,
+               assigned,
+            });
+         }
       }
    }
 
-   return changes;
+   return { changes, moves };
+}
+
+export function repurchaseAdjustments(holdings: Holding[]): Record<number, number> {
+   return repurchaseLedger(holdings).changes;
 }

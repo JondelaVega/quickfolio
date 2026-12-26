@@ -390,6 +390,8 @@ describe('the tax estimate', () => {
       // The loss is deferred, leaving the fake market's €0.30 dividend taxable.
       expect(page.text('#tax')).toContain('Est. base €0.30');
       expect(page.text('#tax')).toContain('Losses still deferred: €40.00');
+      expect(page.text('#tax')).toContain('Each replacement share takes a deferred loss once, in sale-date order');
+      expect(page.text('#tax')).toContain('deferred €40.00');
       await page.click('#hide-amounts');
       expect(page.text('#tax')).not.toContain('40.00');
    });

@@ -30,14 +30,14 @@ export interface Dashboard {
  */
 export function mountDashboard(store: AppStore, actions: { refresh: () => void; extra?: (ctx: RenderContext) => void }): Dashboard {
    const context = (state: AppState): RenderContext => {
-      const { s, full, focused, tax } = viewSummary(state);
+      const { s, full, focused, tax, repurchaseMoves } = viewSummary(state);
       const fmt = createFormat({
          hideAmounts: state.view.hideAmounts,
          fx: state.market.fx,
          reporting: state.view.reporting,
       });
 
-      return { state, s, full, focused, tax, fmt };
+      return { state, s, full, focused, tax, repurchaseMoves, fmt };
    };
    const transactions = mountTransactions($('#lots'), store);
    const trend = (ctx: RenderContext) => renderTrendSection($('#trend'), ctx, (range) => updateView(store, { range }));

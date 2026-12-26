@@ -1,5 +1,5 @@
 import type { FxHistory, FxRates, RateSeries } from '../domain/market';
-import { repurchaseAdjustments } from '../domain/repurchases';
+import { repurchaseLedger, type RepurchaseMove } from '../domain/repurchases';
 import { estimateSpainTax, type TaxEstimate } from '../domain/tax';
 import { isCalendarDay } from '../domain/time';
 import type { Trade } from '../domain/types';
@@ -22,6 +22,8 @@ export interface View {
    focused?: string;
    /** The tax estimate, in EUR, when one is chosen and the whole portfolio is shown: tax is per person, not per stock. */
    tax?: TaxEstimate;
+   /** How each sale's deferred loss was assigned, in EUR, when a tax estimate is shown. */
+   repurchaseMoves?: RepurchaseMove[];
 }
 
 export function viewSummary(state: AppState): View {
@@ -30,7 +32,9 @@ export function viewSummary(state: AppState): View {
    const focused = focusedSymbol(state);
 
    if (!focused) {
-      return { s: full, full, tax: view.tax ? taxEstimate(state, full) : undefined };
+      const tax = view.tax ? taxEstimate(state, full) : undefined;
+
+      return { s: full, full, tax: tax?.estimate, repurchaseMoves: tax?.moves };
    }
 
    const trades = portfolio.trades.filter((t) => t.symbol === focused);
@@ -143,7 +147,7 @@ export function historyEurUsd(history: FxHistory, date: string): number | undefi
  * from a EUR valuation whatever the dashboard reports in: each sale at its own rates, each dividend at the
  * ECB rate of its ex-date, and the unrealized result at today's.
  */
-function taxEstimate({ portfolio, market }: AppState, full: Summary): TaxEstimate | undefined {
+function taxEstimate({ portfolio, market }: AppState, full: Summary): { estimate: TaxEstimate; moves: RepurchaseMove[] } | undefined {
    if (portfolio.trades.some((t) => !isCalendarDay(t.date))) {
       return undefined;
    }
@@ -171,8 +175,12 @@ function taxEstimate({ portfolio, market }: AppState, full: Summary): TaxEstimat
    }
 
    const paid = Object.fromEntries(Object.entries(portfolio.taxPaid ?? {}).map(([year, amount]) => [Number(year), amount]));
+   const ledger = repurchaseLedger(eur.holdings);
 
-   return estimateSpainTax(gains, dividends, eur.pl, new Date().getFullYear(), paid, repurchaseAdjustments(eur.holdings));
+   return {
+      estimate: estimateSpainTax(gains, dividends, eur.pl, new Date().getFullYear(), paid, ledger.changes),
+      moves: ledger.moves,
+   };
 }
 
 /** Today's USD per 1 EUR, if the rate is known. */

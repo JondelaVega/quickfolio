@@ -1,4 +1,5 @@
 import type { AppState } from '../../app/state';
+import type { RepurchaseMove } from '../../domain/repurchases';
 import type { TaxEstimate } from '../../domain/tax';
 import type { Summary } from '../../domain/valuation';
 import type { Format } from '../format';
@@ -13,5 +14,7 @@ export interface RenderContext {
    focused?: string;
    /** The tax estimate in EUR, when one is chosen and the whole portfolio is shown. */
    tax?: TaxEstimate;
+   /** How deferred losses were assigned, in EUR, when the tax estimate is shown. */
+   repurchaseMoves?: RepurchaseMove[];
    fmt: Format;
 }

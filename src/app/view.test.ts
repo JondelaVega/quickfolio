@@ -132,6 +132,28 @@ describe('Spanish savings tax on the EUR ledger', () => {
       expect(e.deferred).toBeCloseTo(170);
    });
 
+   it('shows the date-order assignment of a deferred loss without changing the yearly totals', () => {
+      const view = viewSummary({
+         portfolio: {
+            trades: [
+               trade('2024-01-03', 10, 100),
+               trade('2024-11-15', 10, 90),
+               trade('2024-12-01', -15, 95),
+               trade('2024-12-10', -3, 50),
+            ],
+            cash: {},
+         },
+         market,
+         snapshots: [],
+         status: { refreshing: false, failed: new Map() },
+         view: initialView({ hideAmounts: false, tax: 'ES', reporting: 'USD' }),
+      });
+
+      expect(view.tax!.deferred).toBeCloseTo(10);
+      expect(view.repurchaseMoves!.some((m) => m.date === '2024-12-01' && m.deferred > 0)).toBe(true);
+      expect(view.repurchaseMoves!.flatMap((m) => m.assigned.map((a) => a.buyDate))).toContain('2024-11-15');
+   });
+
    it("uses a stored day rate for a USD dividend, and marks the estimate when only today's rate is known", () => {
       const buy = lot({ symbol: 'AAA', quantity: 10, gross: 1000, date: '2024-01-03', currency: 'USD' });
       const state = (fxEur: number, dayRates?: Record<string, number>): AppState => ({

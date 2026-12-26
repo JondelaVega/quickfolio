@@ -11,7 +11,7 @@ const EUR = 'EUR';
  * Spanish savings tax on them, and what selling everything today would leave. Always in EUR, the currency
  * the tax is worked out in. Shown only when a tax estimate is chosen and the whole portfolio is in view.
  */
-export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full }: RenderContext): void {
+export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full, repurchaseMoves }: RenderContext): void {
    if (state.view.tax && !focused && !tax) {
       section.hidden = false;
       section.textContent = 'Tax estimate unavailable. Check the trade dates in Transactions.';
@@ -85,8 +85,11 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full
     <p class="hint">
       Estimate for Spain's common tax regime. We assume each symbol represents one class of eligible listed shares.
       Buying within two months before or after a loss can defer it until the replacement shares are sold.
+      Each replacement share takes a deferred loss once, in sale-date order. A later sale of those shares
+      releases the oldest assigned shares first. Other splits of a chain of partial sales are possible; this is the one used.
       Later trades can change past estimates.${pending}${lossesLeft}
     </p>
+    ${allocation(repurchaseMoves, fmt)}
     ${rateGaps(full.holdings, state, fmt)}
     <p class="hint">
       Only this portfolio counts. We use annual savings rates and gross dividends before withholding.
@@ -94,6 +97,28 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full
     </p>`;
 
    labelCells(section);
+}
+
+/** The deferred or released loss of each sale, and which purchases took the deferred shares. */
+function allocation(moves: RenderContext['repurchaseMoves'], fmt: RenderContext['fmt']): string {
+   if (!moves?.length) {
+      return '';
+   }
+
+   const rows = moves
+      .map((m) => {
+         const assigned = m.assigned.map((a) => `${fmt.qty(a.shares)} from ${esc(a.buyDate)} (${fmt.money(a.amount, EUR)})`).join(', ');
+         const parts = [
+            m.deferred >= 0.005 ? `deferred ${fmt.money(m.deferred, EUR)}` : '',
+            m.released >= 0.005 ? `released ${fmt.money(m.released, EUR)}` : '',
+            assigned,
+         ].filter(Boolean);
+
+         return `<div class="rate-gap"><span>${esc(m.date)} · <b>${esc(m.symbol)}</b></span><span>${parts.join(' · ')}</span></div>`;
+      })
+      .join('');
+
+   return `<p class="hint">Loss assigned on each sale:</p>${rows}`;
 }
 
 /** Dividends whose ex-date has no ECB rate loaded, so the estimate still uses today's rate. */
