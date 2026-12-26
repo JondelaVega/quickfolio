@@ -587,6 +587,44 @@ describe('recording trades', () => {
       expect(storedPortfolio(page).trades.find((t) => t.id === 'x1')?.quantity).toBe(10);
    });
 
+   it('converts an edited total when the fees box is ticked, and puts it back when unticked', async () => {
+      const settled = 1194.7603833865812;
+      const trade = {
+         id: 'fee1',
+         side: 'buy',
+         symbol: 'AAPL',
+         date: '2026-11-02',
+         quantity: 7,
+         currency: 'USD',
+         unitPrice: 200,
+         gross: 1400,
+         settled,
+         settledIn: 'EUR',
+         fees: 24.15,
+         feeCurrency: 'USD',
+         fxRate: 1,
+         feeFxRate: 1,
+         eurUsd: 1400 / settled,
+      };
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades: [trade], cash: {} }) } });
+
+      await page.click('[data-edit="fee1"]');
+      expect(page.$<HTMLInputElement>('#lot-form [name="settled"]').value).toBe('1194.76038339');
+      expect(page.$<HTMLInputElement>('#lot-form [name="settled"]').value).not.toContain('1194.7603833865812');
+
+      await page.click('[name="settledInclFees"]');
+      const incl = Number(page.$<HTMLInputElement>('#lot-form [name="settled"]').value);
+
+      expect(incl).toBeGreaterThan(settled);
+      expect(page.text('#lot-preview')).toContain('before fees');
+
+      await page.click('[name="settledInclFees"]');
+      expect(page.$<HTMLInputElement>('#lot-form [name="settled"]').value).toBe('1194.76038339');
+
+      await page.submit('#lot-form');
+      expect(storedPortfolio(page).trades.find((t) => t.id === 'fee1')?.settled).toBe(settled);
+   });
+
    it('deletes a trade only once confirmed, warning when a later sale would oversell', async () => {
       const declined = await open({ confirm: false });
 

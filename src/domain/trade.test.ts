@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { at, lot, quote } from '../test/fixtures';
-import { conversionCost, currentShares, deriveTrade, impliedEurUsd, settledBeforeFees } from './trade';
+import { amountField, conversionCost, currentShares, deriveTrade, impliedEurUsd, settledBeforeFees, settledWithFees } from './trade';
 
 describe('currentShares', () => {
    const q = quote('AAPL', 'USD', 300, { splits: [{ date: at('2020-08-31'), ratio: 4 }] });
@@ -105,6 +105,41 @@ describe('settledBeforeFees', () => {
 
    it('refuses fees that use up the whole total', () => {
       expect(settledBeforeFees({ ...sale, side: 'buy', settled: 10, fees: 10, feeCurrency: 'EUR' })).toBeUndefined();
+   });
+});
+
+describe('settledWithFees', () => {
+   const sale = {
+      side: 'sell' as const,
+      currency: 'USD',
+      quantity: 40,
+      unitPrice: 210.5,
+      settledIn: 'EUR',
+      fees: 18.4,
+      feeCurrency: 'USD',
+      settled: 7186.25,
+   };
+
+   it('puts back the all-in total that settledBeforeFees took apart', () => {
+      const before = settledBeforeFees(sale)!;
+
+      expect(settledWithFees({ ...sale, settled: before })).toBeCloseTo(sale.settled, 6);
+      expect(settledWithFees({ ...sale, side: 'buy', settled: 988, fees: 12, feeCurrency: 'EUR' })).toBe(1000);
+      expect(settledWithFees({ ...sale, settled: 1012, fees: 12, feeCurrency: 'EUR' })).toBe(1000);
+   });
+
+   it('needs the reference rate for fees in a third currency', () => {
+      const gbp = { ...sale, side: 'buy' as const, currency: 'GBP', unitPrice: 20, settled: 990, fees: 10.8 };
+
+      expect(settledWithFees(gbp)).toBeUndefined();
+      expect(settledWithFees(gbp, { eurUsd: 1.08, usdPerUnit: 1.25 })).toBeCloseTo(1000);
+   });
+});
+
+describe('amountField', () => {
+   it('drops the leftover decimals of a stored amount', () => {
+      expect(amountField(1194.7603833865812)).toBe('1194.76038339');
+      expect(amountField(1735)).toBe('1735');
    });
 });
 

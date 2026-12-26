@@ -122,6 +122,44 @@ export function settledBeforeFees(input: TradeInput, ref?: ReferenceRates): numb
 }
 
 /**
+ * The broker's all-in total from the amount stored before fees: the inverse of `settledBeforeFees`.
+ * `input.settled` is the amount before fees. Used when the form switches an already written total
+ * to the figure that includes (buy) or has deducted (sell) the fees.
+ *
+ * - Returns: undefined when the total would be zero or below, or when the fees need a reference rate and `ref` is absent.
+ */
+export function settledWithFees(input: TradeInput, ref?: ReferenceRates): number | undefined {
+   const { settled, fees, feeCurrency, settledIn, currency } = input;
+   const sign = input.side === 'buy' ? 1 : -1;
+   let total: number;
+
+   if (fees === 0 || feeCurrency === settledIn) {
+      total = settled + sign * fees;
+   } else if (feeCurrency === currency) {
+      const gross = input.quantity * input.unitPrice;
+
+      total = (settled * (gross + sign * fees)) / gross;
+   } else if (ref) {
+      const usdPer = (c: string) => (c === BASE ? 1 : c === 'EUR' ? ref.eurUsd : ref.usdPerUnit);
+
+      total = settled + (sign * fees * usdPer(feeCurrency)) / usdPer(settledIn);
+   } else {
+      return undefined;
+   }
+
+   return total > 0 && Number.isFinite(total) ? total : undefined;
+}
+
+/** An amount for a form field: enough digits to round-trip, without binary leftovers such as 13 decimals. */
+export function amountField(n: number): string {
+   if (!Number.isFinite(n)) {
+      return '';
+   }
+
+   return String(Number(n.toFixed(8)));
+}
+
+/**
  * What the broker's conversion cost relative to the reference EUR/USD, as a
  * fraction: positive when you paid more, or received less, than at the
  * reference rate; negative when the conversion was in your favour.
