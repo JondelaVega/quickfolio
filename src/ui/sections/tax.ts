@@ -20,11 +20,12 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
    const thisYear = new Date().getFullYear();
    const amount = (v: number) => (v ? signedMoney(v, EUR) : '—');
    const rate = (taxed: number, base: number) => (base > 0 ? share(taxed / base) : '—');
+   const movement = (v: number) => (Math.abs(v) < 0.005 ? '' : sub(`${v > 0 ? 'Deferred' : 'Released'} ${money(Math.abs(v), EUR)}`));
    const rows = [...tax.years].reverse().map(
       (y) => `
       <tr>
         <td><b>${y.year}</b>${y.year === thisYear ? ' <span class="muted">so far</span>' : ''}</td>
-        <td class="${tone(y.gains)}">${amount(y.gains)}</td>
+        <td class="${tone(y.gains)}">${amount(y.gains)}${movement(y.adjustment)}</td>
         <td>${amount(y.dividends)}</td>
         <td>${y.carriedIn ? money(y.carriedIn, EUR) : '—'}</td>
         <td>${money(y.tax, EUR)}${sub(y.paid === undefined ? 'est.' : `filed · est. ${money(y.estimate, EUR)}`)}</td>
@@ -39,7 +40,8 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
    const tile = (label: string, v: number, note: string) =>
       `<div class="chip"><b>${label}</b> <span class="${tone(v)}">${signedMoney(v, EUR, 0)}</span> ` +
       `<span class="muted">${note}</span></div>`;
-   const lossesLeft = tax.lossesLeft > 0.5 ? ` Losses still to set off: ${money(tax.lossesLeft, EUR)}.` : '';
+   const lossesLeft = tax.lossesLeft >= 0.005 ? ` Losses to carry forward: ${money(tax.lossesLeft, EUR)}.` : '';
+   const pending = tax.deferred >= 0.005 ? ` Losses still deferred: ${money(tax.deferred, EUR)}.` : '';
 
    section.innerHTML = `
     <div class="card-header"><h2>After tax</h2><span class="muted">Spain, savings income (IRPF) · in EUR · ${filed}</span></div>
@@ -62,7 +64,7 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
         <tbody>${rows.join('')}
           <tr class="tax-sell">
             <td><b>Sell all today</b></td>
-            <td class="${tone(sold.gains)}">${amount(sold.gains)}</td>
+            <td class="${tone(sold.gains)}">${amount(sold.gains)}${movement(-tax.deferred)}</td>
             <td>—</td><td>—</td>
             <td>${signedMoney(sold.tax, EUR)}</td>
             <td>${sold.gains > 0 ? share(sold.tax / sold.gains) : '—'}</td>
@@ -72,9 +74,12 @@ export function renderTax(section: HTMLElement, { tax, fmt }: RenderContext): vo
       </table>
     </div>
     <p class="hint">
-      Each year uses that year's savings brackets (19% to 30%), as if these were your only savings income: interest,
-      funds or crypto sold in the same year reach higher brackets and change how losses are used. Dividends are gross;
-      tax withheld abroad counts towards the Spanish tax up to the Spanish rate. A loss offsets gains of the same year,
-      then up to 25% of the dividends, and carries forward four years. The two-month rule on buying back is not applied.${lossesLeft}
+      Estimate for Spain's common tax regime. We assume each symbol represents one class of eligible listed shares.
+      Buying within two months before or after a loss can defer it until the replacement shares are sold.
+      Later trades can change past estimates.${pending}${lossesLeft}
+    </p>
+    <p class="hint">
+      Only this portfolio counts. We use annual savings rates and gross dividends before withholding.
+      Losses offset gains, then up to 25% of dividends. Unused losses carry forward for four years.
     </p>`;
 }

@@ -1,4 +1,5 @@
 import type { FxHistory, FxRates, RateSeries } from '../domain/market';
+import { repurchaseAdjustments } from '../domain/repurchases';
 import { estimateSpainTax, type TaxEstimate } from '../domain/tax';
 import { summarize, type Summary } from '../domain/valuation';
 import type { AppState } from './state';
@@ -95,7 +96,7 @@ function taxEstimate({ portfolio, market }: AppState, full: Summary): TaxEstimat
 
    const paid = Object.fromEntries(Object.entries(portfolio.taxPaid ?? {}).map(([year, amount]) => [Number(year), amount]));
 
-   return estimateSpainTax(gains, dividends, eur.pl, new Date().getFullYear(), paid);
+   return estimateSpainTax(gains, dividends, eur.pl, new Date().getFullYear(), paid, repurchaseAdjustments(eur.holdings));
 }
 
 /** Today's USD per 1 EUR, if the rate is known. */

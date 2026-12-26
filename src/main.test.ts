@@ -3,6 +3,7 @@
 // check the wiring between the sections, the forms, the store and browser storage.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Trade } from './domain/types';
+import { lot } from './test/fixtures';
 import { KEYS } from './persistence/storage';
 import { closePage, openPage, type Page, type PageOptions } from './test/page';
 
@@ -333,6 +334,22 @@ describe('the display menu', () => {
 });
 
 describe('the tax estimate', () => {
+   it('labels the estimate, separates deferred losses and masks them with the rest of the portfolio', async () => {
+      const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-02-01' });
+      const trades = [
+         buy,
+         { ...buy, side: 'sell', date: '2024-12-20', settled: 60, gross: 60, unitPrice: 6, id: 'exit' },
+         { ...buy, date: '2025-01-10', id: 'back' },
+      ];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }), [KEYS.tax]: 'ES' } });
+
+      expect(page.text('#tax')).toContain('Estimate for Spain');
+      expect(page.text('#tax')).toContain('Deferred €40.00');
+      expect(page.text('#tax')).toContain('Losses still deferred: €40.00');
+      await page.click('#hide-amounts');
+      expect(page.text('#tax')).not.toContain('40.00');
+   });
+
    it('is off until chosen, then shows each year after Spanish tax and remembers the choice', async () => {
       const page = await open();
 

@@ -120,7 +120,7 @@ The ◐ button opens the theme and layout picker. Your choice is remembered, and
 
 ### After tax (Spain)
 
-Under **Tax estimate** in the ◐ menu, pick **Spain** to add an **After tax** card. It answers what the portfolio has made once Hacienda has had its share. The card is in EUR whatever the reporting currency, because Spain taxes results in EUR, and it covers the whole portfolio, so it is hidden while one stock is selected.
+Under **Tax estimate** in the ◐ menu, pick **Spain** to add an **After tax** card. It estimates returns under Spain's common IRPF regime. The card is in EUR whatever the reporting currency, because Spain taxes results in EUR, and it covers the whole portfolio, so it is hidden while one stock is selected.
 
 - **Each year** lists the net result of the year's sales and the gross dividends, the tax on them, and what was kept.
 - **Sell all today** adds today's unrealized result to this year's and shows the extra tax it would cost.
@@ -131,7 +131,9 @@ It is an estimate:
 - **Brackets.** It uses each year's savings brackets, from 19% to 30%, as if these were your only savings income. Bank interest, funds or crypto sold in the same year are taxed in the same base and reach higher brackets.
 - **Losses** follow the savings-base rules: a loss offsets gains of the same year, then up to 25% of that year's dividends, and the rest carries forward four years.
 - **Dividends** are taken from the price source, valued at the ECB rate of each ex-date. Tax withheld abroad counts towards the Spanish tax up to the Spanish rate (the US withholds 15%, below the Spanish 19%), so it isn't added on top. Withholding above the Spanish rate isn't recovered here.
-- **Not applied:** the two-month rule on losses when you buy the same stock back.
+- **Repurchases.** For eligible listed shares, a purchase within two calendar months before or after a loss can delay the deduction. The Sales column keeps the actual result and shows the net loss deferred or released that year. The estimate releases the loss as you sell replacement shares without buying again. Sell all today assumes no further purchases. Adding trades can change earlier estimates.
+- **Scope.** The app treats one ticker as one class of eligible listed shares. Check transactions across brokers, multiple listings, other markets and regional regimes separately. The app cannot identify equivalent securities or determine market eligibility. It does not apply the one-year rule for other securities.
+- **Sources.** [Ley 35/2006, arts. 33.5.f, 35, 37.2 and 49](https://www.boe.es/buscar/act.php?id=BOE-A-2006-20764) covers loss deferral, fees, FIFO and loss offsets. See also [AEAT, Manual práctico de Renta 2025, chapter 11, section E](https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c11-ganancias-perdidas-patrimoniales/ganancias-perdidas-patrimoniales-que-no-bi/perdidas-patrimoniales-que-no-se-tales.html) for partial repurchases, final disposals and the single opening purchase exception.
 
 ## How the numbers are worked out
 

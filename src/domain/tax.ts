@@ -87,6 +87,8 @@ export interface TaxYear {
    year: number;
    /** Net result of the year's sales: gains less losses. */
    gains: number;
+   /** Losses deferred by repurchases minus those released this year. */
+   adjustment: number;
    /** Gross dividends with an ex-date in the year. */
    dividends: number;
    /** Losses from earlier years set against this year's gains and dividends. */
@@ -107,6 +109,8 @@ export interface TaxEstimate {
    years: TaxYear[];
    /** Losses not yet set off, still usable in later years. */
    lossesLeft: number;
+   /** Losses awaiting final disposal of the replacement shares. */
+   deferred: number;
    /** What selling every holding today would add: the unrealized result and its tax on top of this year's. */
    ifSoldToday: { gains: number; tax: number; kept: number };
    /** Totals over every year, and today's unrealized result after its tax. */
@@ -125,9 +129,9 @@ interface CarriedLoss {
  * dividends by up to 25% of them; what is still left carries forward. Returns the year and the losses
  * carried out of it.
  */
-function taxYear(year: number, gains: number, dividends: number, carried: CarriedLoss[]): [TaxYear, CarriedLoss[]] {
+function taxYear(year: number, gains: number, dividends: number, carried: CarriedLoss[], adjustment = 0): [TaxYear, CarriedLoss[]] {
    const pending = carried.filter((l) => year - l.year <= LOSS_CARRY_YEARS).map((l) => ({ ...l }));
-   let gainsBase = gains;
+   let gainsBase = gains + adjustment;
    let dividendBase = dividends;
    let crossLeft = Math.max(dividends, 0) * CROSS_OFFSET;
    let carriedIn = 0;
@@ -162,7 +166,10 @@ function taxYear(year: number, gains: number, dividends: number, carried: Carrie
    const estimate = spainSavingsTax(year, base);
    const kept = gains + dividends - estimate;
 
-   return [{ year, gains, dividends, carriedIn, base, estimate, tax: estimate, kept }, pending.filter((l) => l.amount > 0.005)];
+   return [
+      { year, gains, adjustment, dividends, carriedIn, base, estimate, tax: estimate, kept },
+      pending.filter((l) => l.amount > 0.005),
+   ];
 }
 
 /**
@@ -177,6 +184,7 @@ function taxYear(year: number, gains: number, dividends: number, carried: Carrie
  *   - thisYear: The current year, taxed with `unrealized` added for the "if sold today" figure.
  *   - paid: Tax paid per year as filed, EUR; it replaces that year's estimate. Losses carried between years
  *     still follow the rules, since a return doesn't say which of its losses came from this portfolio.
+ *   - adjustments: Changes to taxable gains for replacement shares, by year. The cash result never includes them.
  */
 export function estimateSpainTax(
    gains: Record<number, number>,
@@ -184,16 +192,19 @@ export function estimateSpainTax(
    unrealized: number,
    thisYear: number,
    paid: Record<number, number> = {},
+   adjustments: Record<number, number> = {},
 ): TaxEstimate {
    const known = [...Object.keys(gains), ...Object.keys(dividends), ...Object.keys(paid)].map(Number);
    const first = Math.min(thisYear, ...known);
    const years: TaxYear[] = [];
    let carried: CarriedLoss[] = [];
    let before: CarriedLoss[] = [];
+   let deferred = 0;
 
    for (let year = first; year <= thisYear; year++) {
       before = carried;
-      const [y, out] = taxYear(year, gains[year] ?? 0, dividends[year] ?? 0, carried);
+      deferred += adjustments[year] ?? 0;
+      const [y, out] = taxYear(year, gains[year] ?? 0, dividends[year] ?? 0, carried, adjustments[year]);
 
       carried = out;
       const filed = paid[year];
@@ -202,20 +213,23 @@ export function estimateSpainTax(
          Object.assign(y, { paid: filed, tax: filed, kept: y.gains + y.dividends - filed });
       }
 
-      if (y.gains !== 0 || y.dividends !== 0 || filed !== undefined) {
+      if (y.gains !== 0 || y.adjustment !== 0 || y.dividends !== 0 || filed !== undefined) {
          years.push(y);
       }
    }
 
    // Selling today adds to this year's result; the tax it costs is the difference it makes.
    const current = years.find((y) => y.year === thisYear);
-   const [withSale] = taxYear(thisYear, (gains[thisYear] ?? 0) + unrealized, dividends[thisYear] ?? 0, before);
+   // Selling all remaining shares without another repurchase releases any outstanding loss.
+   const adjustment = (adjustments[thisYear] ?? 0) - deferred;
+   const [withSale] = taxYear(thisYear, (gains[thisYear] ?? 0) + unrealized, dividends[thisYear] ?? 0, before, adjustment);
    const saleTax = withSale.estimate - (current?.estimate ?? 0);
    const sum = (f: (y: TaxYear) => number) => years.reduce((n, y) => n + f(y), 0);
    const ifSoldToday = { gains: unrealized, tax: saleTax, kept: unrealized - saleTax };
 
    return {
       years,
+      deferred: Math.max(0, deferred),
       lossesLeft: carried.reduce((n, l) => n + l.amount, 0),
       ifSoldToday,
       total: {
