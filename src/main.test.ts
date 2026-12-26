@@ -416,6 +416,38 @@ describe('the tax estimate', () => {
       expect(next.text('#tax')).not.toContain("today's rate");
    });
 
+   it('reconciles fractional cents on two sales of the same symbol on the same day', async () => {
+      const row = (id: string, date: string, quantity: number, gross: number) =>
+         lot({
+            id,
+            date,
+            symbol: 'NOKIA.HE',
+            currency: 'EUR',
+            fxRate: 1.1,
+            quantity: Math.abs(quantity),
+            side: quantity < 0 ? 'sell' : 'buy',
+            gross,
+         });
+      // Each share cost 31/3. Two losses of 1/3 round to 0.67 together, not 0.66.
+      const trades = [
+         row('opening', '2024-01-02', 3, 31),
+         row('first', '2024-09-10', -1, 10),
+         row('second', '2024-09-10', -1, 10),
+         row('replacement', '2024-09-20', 2, 20),
+      ];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }), [KEYS.tax]: 'ES' } });
+
+      expect(page.text('#tax')).toContain('Deferred €0.67');
+      const rows = page.$$('#tax .rate-gap').map((r) => r.textContent);
+
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toContain('deferred €0.33');
+      expect(rows[1]).toContain('deferred €0.34');
+      expect(rows[1]).toContain('2024-09-20 (€0.34)');
+      expect(rows[0]).toContain('sale 1');
+      expect(rows[1]).toContain('sale 2');
+   });
+
    it('labels the estimate, separates deferred losses and masks them with the rest of the portfolio', async () => {
       const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-02-01' });
       const trades = [

@@ -26,6 +26,7 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full
    }
 
    const { money, signedMoney } = fmt;
+   const breakdown = allocation(repurchaseMoves, full.sales, fmt);
    const thisYear = new Date().getFullYear();
    const amount = (v: number) => (v ? signedMoney(v, EUR) : '—');
    const rate = (taxed: number, base: number) => (base > 0 ? share(taxed / base) : '—');
@@ -34,7 +35,7 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full
       (y) => `
       <tr>
         <td><b>${y.year}</b>${y.year === thisYear ? ' <span class="muted">so far</span>' : ''}</td>
-        <td class="${tone(y.gains)}">${amount(y.gains)}${movement(y.adjustment)}</td>
+        <td class="${tone(y.gains)}">${amount(y.gains)}${movement((breakdown.changes.get(y.year) ?? 0) / 100)}</td>
         <td class="${y.dividends ? '' : 'tax-empty'}">${amount(y.dividends)}</td>
         <td class="${y.carriedIn ? '' : 'tax-empty'}">${y.carriedIn ? money(y.carriedIn, EUR) : '—'}</td>
         <td>${money(y.tax, EUR)}${sub(y.paid === undefined ? 'est.' : `filed · est. ${money(y.estimate, EUR)}`)}</td>
@@ -89,7 +90,7 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full
       releases the oldest assigned shares first. Other splits of a chain of partial sales are possible; this is the one used.
       Later trades can change past estimates.${pending}${lossesLeft}
     </p>
-    ${allocation(repurchaseMoves, fmt)}
+    ${breakdown.html}
     ${rateGaps(full.holdings, state, fmt)}
     <p class="hint">
       Only this portfolio counts. We use annual savings rates and gross dividends before withholding.
@@ -99,26 +100,62 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full
    labelCells(section);
 }
 
-/** The deferred or released loss of each sale, and which purchases took the deferred shares. */
-function allocation(moves: RenderContext['repurchaseMoves'], fmt: RenderContext['fmt']): string {
-   if (!moves?.length) {
-      return '';
+/** Round the running balance, so cents assigned to purchases add up to each sale and sales to each year.
+ * Only the display uses these cents. The tax calculation keeps full precision. */
+function allocation(moves: RenderContext['repurchaseMoves'], sales: RenderContext['full']['sales'], fmt: RenderContext['fmt']) {
+   const changes = new Map<number, number>();
+   const counts = new Map<string, number>();
+   const ordinal = new Map<string, number>();
+
+   for (const { trade } of sales) {
+      const key = `${trade.date}:${trade.symbol}`;
+      const number = (counts.get(key) ?? 0) + 1;
+
+      counts.set(key, number);
+      ordinal.set(trade.id, number);
    }
 
-   const rows = moves
-      .map((m) => {
-         const assigned = m.assigned.map((a) => `${fmt.qty(a.shares)} from ${esc(a.buyDate)} (${fmt.money(a.amount, EUR)})`).join(', ');
-         const parts = [
-            m.deferred >= 0.005 ? `deferred ${fmt.money(m.deferred, EUR)}` : '',
-            m.released >= 0.005 ? `released ${fmt.money(m.released, EUR)}` : '',
-            assigned,
-         ].filter(Boolean);
+   let balance = 0;
+   const add = (amount: number) => {
+      const before = Math.round(balance * 100);
 
-         return `<div class="rate-gap"><span>${esc(m.date)} · <b>${esc(m.symbol)}</b></span><span>${parts.join(' · ')}</span></div>`;
+      balance += amount;
+
+      return Math.round(balance * 100) - before;
+   };
+   const rows = [...(moves ?? [])]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((m) => {
+         const year = Number(m.date.slice(0, 4));
+         const released = Math.abs(add(-m.released));
+         let deferred = 0;
+         const assigned = m.assigned.map((a) => {
+            const cents = add(a.amount);
+
+            deferred += cents;
+
+            return `${fmt.qty(a.shares)} from ${esc(a.buyDate)} (${fmt.money(cents / 100, EUR)})`;
+         });
+         const parts = [
+            m.deferred > 0 ? `deferred ${fmt.money(deferred / 100, EUR)}` : '',
+            m.released > 0 ? `released ${fmt.money(released / 100, EUR)}` : '',
+            assigned.join(', '),
+         ].filter(Boolean);
+         const sameDay = (counts.get(`${m.date}:${m.symbol}`) ?? 0) > 1;
+         const label = sameDay ? ` · sale ${ordinal.get(m.saleId)}` : '';
+
+         changes.set(year, (changes.get(year) ?? 0) + deferred - released);
+
+         return `<div class="rate-gap"><span>${esc(m.date)} · <b>${esc(m.symbol)}</b>${label}</span>
+            <span>${parts.join(' · ')}</span></div>`;
       })
       .join('');
+   const html = rows
+      ? `<p class="hint">Loss assigned on each sale, rounded on the running balance.
+      Same-day sales follow the order in Transactions.</p>${rows}`
+      : '';
 
-   return `<p class="hint">Loss assigned on each sale:</p>${rows}`;
+   return { html, changes };
 }
 
 /** Dividends whose ex-date has no ECB rate loaded, so the estimate still uses today's rate. */
