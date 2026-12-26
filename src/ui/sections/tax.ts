@@ -1,3 +1,5 @@
+import { dividendsMissingRate } from '../../app/view';
+import { esc } from '../dom';
 import { share, tone } from '../format';
 import { labelCells, sub } from './common';
 import type { RenderContext } from './context';
@@ -9,7 +11,7 @@ const EUR = 'EUR';
  * Spanish savings tax on them, and what selling everything today would leave. Always in EUR, the currency
  * the tax is worked out in. Shown only when a tax estimate is chosen and the whole portfolio is in view.
  */
-export function renderTax(section: HTMLElement, { tax, fmt, state, focused }: RenderContext): void {
+export function renderTax(section: HTMLElement, { tax, fmt, state, focused, full }: RenderContext): void {
    if (state.view.tax && !focused && !tax) {
       section.hidden = false;
       section.textContent = 'Tax estimate unavailable. Check the trade dates in Transactions.';
@@ -85,10 +87,37 @@ export function renderTax(section: HTMLElement, { tax, fmt, state, focused }: Re
       Buying within two months before or after a loss can defer it until the replacement shares are sold.
       Later trades can change past estimates.${pending}${lossesLeft}
     </p>
+    ${rateGaps(full.holdings, state, fmt)}
     <p class="hint">
       Only this portfolio counts. We use annual savings rates and gross dividends before withholding.
       Losses offset gains, then up to 25% of dividends since 2018 (less in earlier years). Unused losses carry forward for four years.
     </p>`;
 
    labelCells(section);
+}
+
+/** Dividends whose ex-date has no ECB rate loaded, so the estimate still uses today's rate. */
+function rateGaps(holdings: RenderContext['full']['holdings'], state: RenderContext['state'], fmt: RenderContext['fmt']): string {
+   const missing = dividendsMissingRate(holdings, state.market.fxHistory ?? {}, state.market.fx, state.portfolio.dayRates);
+
+   if (!missing.length) {
+      return '';
+   }
+
+   const rows = missing
+      .map((d) => {
+         const key = `${d.date}:${d.currency}`;
+
+         return `<div class="rate-gap">
+           <span>${esc(d.date)} · <b>${esc(d.symbol)}</b> · ${fmt.money(d.amountLocal, d.currency)}</span>
+           <span class="muted">today's rate</span>
+           <input data-day-rate="${esc(key)}" type="number" step="any" min="0" inputmode="decimal"
+             aria-label="EUR per 1 ${esc(d.currency)} on ${esc(d.date)}" />
+           <button type="button" class="btn btn-sm" data-set-day-rate="${esc(key)}">Set day rate</button>
+         </div>`;
+      })
+      .join('');
+
+   return `<p class="hint">These dividends use today's exchange rate because the ECB rate for their date is not loaded.
+     Enter the rate of that day to fix the estimate.</p>${rows}`;
 }

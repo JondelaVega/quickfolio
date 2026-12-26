@@ -151,6 +151,23 @@ td.row-actions {
    gap: 6px;
    justify-content: flex-end;
 }
+.rate-gap {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 8px;
+   align-items: center;
+   margin-top: 6px;
+}
+.rate-gap input {
+   width: 7.5rem;
+   min-height: 44px;
+   padding: 0 10px;
+   border: 1px solid var(--line-strong);
+   border-radius: 9px;
+   background: var(--card);
+   color: var(--fg);
+   font: inherit;
+}
 
 /* After tax: the totals sit above the yearly table; selling today is set apart from the years already taxed. */
 .tax-totals {

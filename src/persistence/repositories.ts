@@ -1,5 +1,5 @@
 import type { ExportMark } from '../backup/export';
-import { parsePortfolio, parseSnapshots, parseTaxPaid } from '../backup/schema';
+import { parseDayRates, parsePortfolio, parseSnapshots, parseTaxPaid } from '../backup/schema';
 import type { StoredChange } from '../backup/stored';
 import { isCurrencyCode, isIsoDate, isSymbol } from '../domain/codes';
 import { message } from '../domain/errors';
@@ -52,27 +52,48 @@ function keptCopies(): KeptCopy[] {
 
 /** Stored next to the portfolio, so the amounts survive a save by a version that doesn't know them. */
 const copyTaxPaid = ({ taxPaid }: Portfolio) => writeText(KEYS.taxPaid, taxPaid && JSON.stringify(taxPaid));
+const copyDayRates = ({ dayRates }: Portfolio) => writeText(KEYS.dayRates, dayRates && JSON.stringify(dayRates));
+const copyPortfolioExtras = (portfolio: Portfolio) => {
+   copyTaxPaid(portfolio);
+   copyDayRates(portfolio);
+};
 
 /**
- * Reads a stored portfolio, taking `taxPaid` from its copy when the portfolio has none. This version
- * updates both together, so only an older version can have dropped it. Throws when the portfolio is unreadable.
+ * Reads a stored portfolio, taking `taxPaid` and `dayRates` from their copies when the portfolio has none.
+ * This version updates both together, so only an older version can have dropped them. Throws when the
+ * portfolio is unreadable.
  */
 function readPortfolio(raw: string): { portfolio: Portfolio; restored: boolean } {
-   const portfolio = parsePortfolio(JSON.parse(raw));
+   let portfolio = parsePortfolio(JSON.parse(raw));
+   let restored = false;
 
    if (!portfolio.taxPaid) {
       try {
          const taxPaid = parseTaxPaid(readJson(KEYS.taxPaid));
 
          if (taxPaid) {
-            return { portfolio: { ...portfolio, taxPaid }, restored: true };
+            portfolio = { ...portfolio, taxPaid };
+            restored = true;
          }
       } catch {
          // A damaged copy must not keep the trades from loading.
       }
    }
 
-   return { portfolio, restored: false };
+   if (!portfolio.dayRates) {
+      try {
+         const dayRates = parseDayRates(readJson(KEYS.dayRates));
+
+         if (dayRates) {
+            portfolio = { ...portfolio, dayRates };
+            restored = true;
+         }
+      } catch {
+         // A damaged copy must not keep the trades from loading.
+      }
+   }
+
+   return { portfolio, restored };
 }
 
 export interface LoadedPortfolio {
@@ -101,14 +122,16 @@ export function loadPortfolio(raw = readText(KEYS.portfolio)): LoadedPortfolio {
       const { portfolio, restored } = readPortfolio(raw);
 
       // Amounts stored before the copy existed get one now, not only at the next save.
-      if (portfolio.taxPaid) {
-         attempt(() => copyTaxPaid(portfolio));
+      if (portfolio.taxPaid || portfolio.dayRates) {
+         attempt(() => copyPortfolioExtras(portfolio));
       }
 
       return restored
          ? {
               portfolio,
-              error: 'An older version of the app dropped the tax paid you had entered. It was restored from a copy; check the amounts.',
+              error:
+                 'An older version of the app dropped amounts you had entered. ' +
+                 'They were restored from a copy; check the tax paid and day rates.',
            }
          : { portfolio };
    } catch (e) {
@@ -297,7 +320,7 @@ export function createSave({
 
             // The copy goes first: other tabs read it when the portfolio's write is announced.
             if (what === 'portfolio' && latest.portfolio) {
-               copyTaxPaid(latest.portfolio);
+               copyPortfolioExtras(latest.portfolio);
             }
 
             writeText(key, raw);

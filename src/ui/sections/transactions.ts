@@ -1,8 +1,10 @@
 import { PAGE_SIZES, updateView, type AppStore, type PageSize } from '../../app/state';
+import { setTradeEurUsd } from '../../app/trades';
+import { historyEurUsd } from '../../app/view';
 import type { Trade } from '../../domain/types';
 import { esc } from '../dom';
 import { tone } from '../format';
-import { labelCells } from './common';
+import { labelCells, sub } from './common';
 import type { RenderContext } from './context';
 
 export interface TransactionsSection {
@@ -33,6 +35,16 @@ export function mountTransactions(el: HTMLElement, store: AppStore): Transaction
 
       if (target.name === 'page-size') {
          updateView(store, { pageSize: Number(target.value) as PageSize });
+      }
+   });
+   el.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-set-rate]');
+      const id = button?.dataset.setRate;
+      const input = button?.closest('td')?.querySelector<HTMLInputElement>('[data-rate-trade]');
+      const rate = Number(input?.value);
+
+      if (id && rate > 0) {
+         setTradeEurUsd(store, id, rate);
       }
    });
 
@@ -119,7 +131,7 @@ function renderLedger(el: HTMLElement, { state, s, focused, fmt }: RenderContext
               <td>${money(t.fees, t.feeCurrency)}</td>
               <td
                 title="${t.currency !== 'USD' && t.currency !== 'EUR' ? `USD per 1 ${esc(t.currency)}: ${t.fxRate.toFixed(4)}` : ''}">${
-                   t.eurUsd !== undefined ? t.eurUsd.toFixed(4) : '<span class="muted">pending</span>'
+                   t.eurUsd !== undefined ? t.eurUsd.toFixed(4) : missingRateCell(t, state)
                 }</td>
               <td class="${tone(sale?.gain)}">${sale ? signedMoney(sale.gain, s.base) : t.side === 'sell' ? '—' : ''}</td>
               <td class="row-actions">
@@ -135,4 +147,17 @@ function renderLedger(el: HTMLElement, { state, s, focused, fmt }: RenderContext
     ${pagerHtml}`;
 
    labelCells(el);
+}
+
+/** Marks a trade that still uses today's EUR/USD, and lets the day's rate be entered on the same row. */
+function missingRateCell(t: Trade, state: RenderContext['state']): string {
+   const guess = historyEurUsd(state.market.fxHistory ?? {}, t.date);
+   const today = state.market.fx.EUR ? (1 / state.market.fx.EUR).toFixed(4) : '';
+
+   return (
+      `<span class="muted">today's rate</span>${sub(today ? `using ${today} today` : 'EUR/USD missing')}` +
+      `<span class="rate-gap"><input data-rate-trade="${esc(t.id)}" type="number" step="any" min="0" ` +
+      `inputmode="decimal" aria-label="EUR/USD on ${esc(t.date)}" value="${guess ? guess.toFixed(4) : ''}" />` +
+      `<button type="button" class="btn btn-sm" data-set-rate="${esc(t.id)}">Set day rate</button></span>`
+   );
 }

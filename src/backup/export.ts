@@ -4,8 +4,8 @@ import { tradeAmountLocal, tradeAmountUsd, usdPerBaseAt } from '../domain/trade'
 import type { Portfolio, Trade } from '../domain/types';
 import type { Summary } from '../domain/valuation';
 
-/** Format version of the export; `parsePortfolio` also reads every earlier one. 3 added `taxPaid`. */
-const EXPORT_VERSION = 3;
+/** Format version of the export; `parsePortfolio` also reads every earlier one. 3 added `taxPaid`. 4 added `dayRates`. */
+const EXPORT_VERSION = 4;
 
 type Pair = { USD: number; EUR: number };
 
@@ -118,6 +118,7 @@ export function buildExport(
       trades,
       cash: portfolio.cash,
       ...(portfolio.taxPaid ? { taxPaid: portfolio.taxPaid } : {}),
+      ...(portfolio.dayRates ? { dayRates: portfolio.dayRates } : {}),
       snapshots,
       report: {
          note:

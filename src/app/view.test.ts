@@ -5,7 +5,7 @@ import { settledBeforeFees } from '../domain/trade';
 import type { Trade } from '../domain/types';
 import { summarize } from '../domain/valuation';
 import { lot, quote } from '../test/fixtures';
-import { initialView } from './state';
+import { initialView, type AppState } from './state';
 import { viewSummary } from './view';
 
 const trade = (date: string, units: number, price: number, fees = 0, symbol = 'AAA') =>
@@ -130,6 +130,57 @@ describe('Spanish savings tax on the EUR ledger', () => {
       const e = estimate([purchase, trade('2024-12-20', -5, 70), trade('2024-12-22', -5, 80), trade('2025-01-02', 6, 90)]);
 
       expect(e.deferred).toBeCloseTo(170);
+   });
+
+   it("uses a stored day rate for a USD dividend, and marks the estimate when only today's rate is known", () => {
+      const buy = lot({ symbol: 'AAA', quantity: 10, gross: 1000, date: '2024-01-03', currency: 'USD' });
+      const state = (fxEur: number, dayRates?: Record<string, number>): AppState => ({
+         portfolio: { trades: [buy], cash: {}, ...(dayRates ? { dayRates } : {}) },
+         market: {
+            quotes: {
+               AAA: quote('AAA', 'USD', 100, { dividends: [{ date: Date.parse('2024-06-10T00:00:00Z'), amount: 1 }] }),
+            },
+            fx: { USD: 1, EUR: fxEur },
+         },
+         snapshots: [],
+         status: { refreshing: false, failed: new Map() },
+         view: initialView({ hideAmounts: false, tax: 'ES', reporting: 'USD' }),
+      });
+
+      expect(viewSummary(state(0.9)).tax!.years.find((y) => y.year === 2024)!.dividends).toBeCloseTo(9);
+      expect(viewSummary(state(0.5)).tax!.years.find((y) => y.year === 2024)!.dividends).toBeCloseTo(5);
+      expect(viewSummary(state(0.9, { '2024-06-10:USD': 0.8 })).tax!.years.find((y) => y.year === 2024)!.dividends).toBeCloseTo(8);
+   });
+
+   it("keeps a legacy USD sale on today's rate until EUR/USD is stored", () => {
+      const buy = lot({ symbol: 'AAA', quantity: 10, gross: 1000, date: '2024-01-03', currency: 'USD' });
+      const sale = lot({
+         symbol: 'AAA',
+         quantity: 10,
+         gross: 800,
+         date: '2024-06-01',
+         currency: 'USD',
+         side: 'sell',
+      });
+      const gains = (fxEur: number, eurUsd?: number) =>
+         viewSummary({
+            portfolio: {
+               trades: [
+                  { ...buy, ...(eurUsd !== undefined ? { eurUsd } : {}) },
+                  { ...sale, ...(eurUsd !== undefined ? { eurUsd } : {}) },
+               ],
+               cash: {},
+            },
+            market: { quotes: { AAA: quote('AAA', 'USD', 100) }, fx: { USD: 1, EUR: fxEur } },
+            snapshots: [],
+            status: { refreshing: false, failed: new Map() },
+            view: initialView({ hideAmounts: false, tax: 'ES', reporting: 'USD' }),
+         }).tax!.years[0]!.gains;
+
+      expect(gains(0.9)).toBeCloseTo(-180);
+      expect(gains(0.5)).toBeCloseTo(-100);
+      expect(gains(0.9, 1.25)).toBeCloseTo(-160);
+      expect(gains(0.5, 1.25)).toBeCloseTo(-160);
    });
 
    it('keeps the original loss deferred across a second repurchase until a final disposal', () => {

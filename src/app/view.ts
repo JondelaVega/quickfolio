@@ -2,7 +2,8 @@ import type { FxHistory, FxRates, RateSeries } from '../domain/market';
 import { repurchaseAdjustments } from '../domain/repurchases';
 import { estimateSpainTax, type TaxEstimate } from '../domain/tax';
 import { isCalendarDay } from '../domain/time';
-import { summarize, type Summary } from '../domain/valuation';
+import type { Trade } from '../domain/types';
+import { summarize, type Holding, type Summary } from '../domain/valuation';
 import type { AppState } from './state';
 
 /** The focused symbol, unless it has no trades left or the portfolio only ever held one stock. */
@@ -67,6 +68,76 @@ function eurPerUnitOn(currency: string, date: string, history: FxHistory, fx: Fx
    return eur !== undefined && unit !== undefined ? eur / unit : undefined;
 }
 
+/** True when the history has no rate on or before `date` for a currency that needs one. EUR needs none. */
+function historyMisses(currency: string, date: string, history: FxHistory): boolean {
+   if (currency === 'EUR') {
+      return false;
+   }
+
+   if (currency !== 'USD' && rateOn(history[currency], date) === undefined) {
+      return true;
+   }
+
+   return rateOn(history.EUR, date) === undefined;
+}
+
+export const dayRateKey = (date: string, currency: string) => `${date}:${currency}`;
+
+/**
+ * EUR per 1 unit of `currency` on `date`: a rate entered for that day, else the ECB history, else today's.
+ * `today` is true only for the last of those, which is the silent fallback this screen now marks.
+ */
+export function dividendRateOn(
+   currency: string,
+   date: string,
+   history: FxHistory,
+   fx: FxRates,
+   dayRates: Record<string, number> | undefined,
+): { rate: number; today: boolean } | undefined {
+   const entered = dayRates?.[dayRateKey(date, currency)];
+
+   if (entered !== undefined) {
+      return { rate: entered, today: false };
+   }
+
+   const rate = eurPerUnitOn(currency, date, history, fx);
+
+   return rate === undefined ? undefined : { rate, today: historyMisses(currency, date, history) };
+}
+
+/** Trades whose EUR figures still use today's rate because EUR/USD was never stored. */
+export const tradesMissingEurUsd = (trades: Trade[]) => trades.filter((t) => t.eurUsd === undefined);
+
+/** Dividends whose tax figure still uses today's rate. */
+export function dividendsMissingRate(
+   holdings: Holding[],
+   history: FxHistory,
+   fx: FxRates,
+   dayRates: Record<string, number> | undefined,
+): { symbol: string; date: string; currency: string; amountLocal: number }[] {
+   const missing: { symbol: string; date: string; currency: string; amountLocal: number }[] = [];
+
+   for (const h of holdings) {
+      for (const d of h.dividendsPaid ?? []) {
+         const date = new Date(d.date).toISOString().slice(0, 10);
+         const found = dividendRateOn(h.currency, date, history, fx, dayRates);
+
+         if (found?.today) {
+            missing.push({ symbol: h.symbol, date, currency: h.currency, amountLocal: d.amountLocal });
+         }
+      }
+   }
+
+   return missing;
+}
+
+/** EUR/USD from the cached history on `date`, if the series reaches that day. */
+export function historyEurUsd(history: FxHistory, date: string): number | undefined {
+   const eur = rateOn(history.EUR, date);
+
+   return eur ? 1 / eur : undefined;
+}
+
 /**
  * The Spanish savings-tax estimate for the whole portfolio. Spain taxes results in EUR, so they are taken
  * from a EUR valuation whatever the dashboard reports in: each sale at its own rates, each dividend at the
@@ -90,11 +161,11 @@ function taxEstimate({ portfolio, market }: AppState, full: Summary): TaxEstimat
    for (const h of eur.holdings) {
       for (const d of h.dividendsPaid ?? []) {
          const date = new Date(d.date).toISOString().slice(0, 10);
-         const rate = eurPerUnitOn(h.currency, date, market.fxHistory ?? {}, market.fx);
+         const found = dividendRateOn(h.currency, date, market.fxHistory ?? {}, market.fx, portfolio.dayRates);
          const year = Number(date.slice(0, 4));
 
-         if (rate !== undefined) {
-            dividends[year] = (dividends[year] ?? 0) + d.amountLocal * rate;
+         if (found) {
+            dividends[year] = (dividends[year] ?? 0) + d.amountLocal * found.rate;
          }
       }
    }

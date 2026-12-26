@@ -343,6 +343,39 @@ describe('the tax estimate', () => {
       expect(page.text('#lots')).toContain(date);
    });
 
+   it("marks a trade and a dividend that still use today's rate, and keeps a day rate typed there", async () => {
+      const buy = lot({ symbol: 'AAPL', quantity: 10, gross: 1000, date: '2024-01-03', currency: 'USD' });
+      const page = await open({
+         storage: { [KEYS.portfolio]: JSON.stringify({ trades: [buy], cash: {} }), [KEYS.tax]: 'ES' },
+         market: (market) => market.failFxHistory(),
+      });
+
+      expect(page.text('#lots')).toContain("today's rate");
+      expect(page.text('#tax')).toContain("today's rate");
+
+      const tradeRate = page.$<HTMLInputElement>('[data-rate-trade]');
+
+      tradeRate.value = '1.25';
+      await page.click('[data-set-rate]');
+      expect(storedPortfolio(page).trades[0]!.eurUsd).toBe(1.25);
+      expect(page.text('#lots')).not.toContain("today's rate");
+
+      expect(page.$$('[data-day-rate]').length).toBeGreaterThan(0);
+
+      while (page.$$('[data-day-rate]').length) {
+         const day = page.$<HTMLInputElement>('[data-day-rate]');
+         const button = day.closest('.rate-gap')!.querySelector('button')!;
+
+         day.value = '0.8';
+         await page.click(button);
+      }
+
+      const saved = JSON.parse(page.storage.getItem(KEYS.portfolio)!) as { dayRates: Record<string, number> };
+
+      expect(Object.values(saved.dayRates)).toContain(0.8);
+      expect(page.text('#tax')).not.toContain("today's rate");
+   });
+
    it('labels the estimate, separates deferred losses and masks them with the rest of the portfolio', async () => {
       const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-02-01' });
       const trades = [
@@ -421,7 +454,7 @@ describe('the tax estimate', () => {
       expect(storedPortfolio(page).taxPaid).toEqual({ 2024: 123.45 });
 
       await page.click('#export');
-      expect(JSON.parse(page.downloads[0]!.text)).toMatchObject({ version: 3, taxPaid: { 2024: 123.45 } });
+      expect(JSON.parse(page.downloads[0]!.text)).toMatchObject({ version: 4, taxPaid: { 2024: 123.45 } });
 
       await page.fill('#tax-form', { year: '2024', taxPaid: '' });
       await page.submit('#tax-form');

@@ -186,6 +186,34 @@ export function setTaxPaid(store: AppStore, year: string, amount: number | undef
    });
 }
 
+/** Records EUR/USD on a trade that was saved without it, so EUR figures stop using today's rate. */
+export function setTradeEurUsd(store: AppStore, id: string, eurUsd: number): void {
+   if (!(eurUsd > 0) || !Number.isFinite(eurUsd)) {
+      return;
+   }
+
+   store.update((s) => ({
+      ...s,
+      portfolio: {
+         ...s.portfolio,
+         trades: s.portfolio.trades.map((t) => (t.id === id ? { ...t, eurUsd } : t)),
+      },
+   }));
+}
+
+/** Records EUR per 1 unit of `currency` on `date` for dividends whose ECB rate is not loaded. */
+export function setDayRate(store: AppStore, date: string, currency: string, eurPerUnit: number): void {
+   if (!(eurPerUnit > 0) || !Number.isFinite(eurPerUnit)) {
+      return;
+   }
+
+   store.update((s) => {
+      const dayRates = { ...s.portfolio.dayRates, [`${date}:${currency}`]: eurPerUnit };
+
+      return { ...s, portfolio: { ...s.portfolio, dayRates } };
+   });
+}
+
 /** Sets the cash balance; zero removes it. */
 export function setCash(store: AppStore, amount: number): void {
    store.update((s) => {

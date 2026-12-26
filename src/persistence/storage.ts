@@ -6,6 +6,8 @@ export const KEYS = {
    unreadablePortfolio: 'quickfolio:portfolio:v1:unreadable',
    /** A copy of the portfolio's `taxPaid`: versions before it existed drop it when they save the portfolio. */
    taxPaid: 'quickfolio:tax-paid:v1',
+   /** A copy of the portfolio's `dayRates`: versions before they existed drop them when they save the portfolio. */
+   dayRates: 'quickfolio:day-rates:v1',
    market: 'quickfolio:market:v1',
    snapshots: 'quickfolio:snapshots:v1',
    range: 'quickfolio:range',

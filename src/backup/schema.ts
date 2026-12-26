@@ -22,7 +22,7 @@ type RawTrade = Unchecked<Trade> & {
  * repeats an earlier one gets a new id, since edits and deletes act by id.
  */
 export function parsePortfolio(data: unknown): Portfolio {
-   const d = data as { trades?: unknown; lots?: unknown; cash?: unknown; taxPaid?: unknown } | null;
+   const d = data as { trades?: unknown; lots?: unknown; cash?: unknown; taxPaid?: unknown; dayRates?: unknown } | null;
    const list = d?.trades ?? d?.lots;
 
    if (!d || !Array.isArray(list) || typeof d.cash !== 'object' || d.cash === null) {
@@ -117,8 +117,35 @@ export function parsePortfolio(data: unknown): Portfolio {
    }
 
    const taxPaid = parseTaxPaid(d.taxPaid);
+   const dayRates = parseDayRates(d.dayRates);
 
-   return taxPaid ? { trades, cash, taxPaid } : { trades, cash };
+   return { trades, cash, ...(taxPaid ? { taxPaid } : {}), ...(dayRates ? { dayRates } : {}) };
+}
+
+/** Day rates entered by hand: absent in files written before they existed; never malformed in those that have them. */
+export function parseDayRates(data: unknown): Record<string, number> | undefined {
+   if (data === undefined) {
+      return undefined;
+   }
+
+   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+      throw new Error('The day rates are malformed');
+   }
+
+   const out: Record<string, number> = {};
+
+   for (const [key, rate] of Object.entries(data)) {
+      const date = key.slice(0, 10);
+      const currency = key.slice(11);
+
+      if (key[10] !== ':' || !isIsoDate(date) || !isCurrencyCode(currency) || !isFiniteNumber(rate) || rate <= 0) {
+         throw new Error(`The day rate for ${isIsoDate(date) ? date : 'a date'} is malformed`);
+      }
+
+      out[key] = rate;
+   }
+
+   return Object.keys(out).length ? out : undefined;
 }
 
 /** Tax paid per year: absent in files written before it existed; never malformed in those that have it. */

@@ -1,5 +1,6 @@
 import { dismissBackupReminder } from '../app/backup';
 import { updateView, type AppState, type AppStore } from '../app/state';
+import { setDayRate } from '../app/trades';
 import { viewSummary } from '../app/view';
 import type { Reporting } from '../domain/types';
 import { $ } from './dom';
@@ -71,6 +72,19 @@ export function mountDashboard(store: AppStore, actions: { refresh: () => void; 
    $('#summary').addEventListener('click', (event) => {
       if ((event.target as HTMLElement).closest('[data-dismiss-backup]')) {
          dismissBackupReminder(store);
+      }
+   });
+
+   $('#tax').addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-set-day-rate]');
+      const key = button?.dataset.setDayRate;
+      const input = button?.closest('.rate-gap')?.querySelector<HTMLInputElement>('[data-day-rate]');
+      const rate = Number(input?.value);
+      const date = key?.slice(0, 10);
+      const currency = key?.slice(11);
+
+      if (date && currency && rate > 0) {
+         setDayRate(store, date, currency, rate);
       }
    });
 

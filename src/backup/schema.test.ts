@@ -178,4 +178,22 @@ describe('parsePortfolio', () => {
          expect(() => parsePortfolio({ trades: [], cash: {}, taxPaid: [1] })).toThrow('The tax paid per year is malformed');
       });
    });
+
+   describe('day rates', () => {
+      it('keeps a rate entered for a date and currency', () => {
+         expect(parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10:USD': 0.8 } }).dayRates).toEqual({
+            '2024-06-10:USD': 0.8,
+         });
+         expect(parsePortfolio({ trades: [], cash: {} })).not.toHaveProperty('dayRates');
+      });
+
+      it('rejects a key or rate that is not one', () => {
+         expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10': 0.8 } })).toThrow(
+            'The day rate for 2024-06-10 is malformed',
+         );
+         expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10:USD': 0 } })).toThrow(
+            'The day rate for 2024-06-10 is malformed',
+         );
+      });
+   });
 });

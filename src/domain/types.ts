@@ -61,6 +61,11 @@ export interface Portfolio {
     * hand. It replaces the estimate for that year. Absent when none was entered.
     */
    taxPaid?: Record<string, number>;
+   /**
+    * EUR per 1 unit of a currency on a calendar day, entered by hand when the ECB history has no rate for
+    * that day. Keys are `YYYY-MM-DD:CUR`. Absent when none was entered.
+    */
+   dayRates?: Record<string, number>;
 }
 
 /** Cash is held, and entered, in a single currency. */
