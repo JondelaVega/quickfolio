@@ -19,6 +19,7 @@ A quick-glance tracker for a small stock portfolio. Prices come from Yahoo Finan
 - **Single-stock view.** Click a symbol to narrow the whole dashboard to that one stock.
 - **Themes and layouts:** six themes (Modern, Broadsheet, Terminal, Neon, Brutalist, Zen), and the holdings shown as a table or as cards.
 - **Hide amounts** for sharing screenshots. Every amount and share count becomes `•••`, and percentages and per-share prices stay.
+- **After tax (Spain).** An optional estimate of the Spanish tax on your gains and dividends, year by year, and what selling everything today would leave.
 - **Full export.** One JSON file holds your trades, cash and history, plus every computed figure in both currencies.
 
 ## Getting started
@@ -52,7 +53,9 @@ Trades, cash, the daily history and your display choices are stored in the brows
 
 Once there's something to lose, the app asks the browser to keep its storage even when the disk runs low. The browser decides, and Firefox may ask you. Nothing protects it from **Clear site data** or a profile reset, so the export is your backup. The Backup panel shows when you last exported and whether anything changed since. If changes have gone unexported for two weeks, or you've never exported, a banner says so. Once dismissed it doesn't come back; the Backup panel keeps showing the state.
 
-Data saved under one address isn't visible under another. That's why the port is fixed and the server won't start on a different one. To move to another machine or browser, or just to keep a backup, use **Export JSON** there and **Import JSON** on the other side. Imports read every file version the app has ever written.
+The app can be open in several tabs at once. Each tab picks up saved changes. If you edit before a change arrives, the app checks the saved copy before writing. If it differs, export your edits before reloading. This tab keeps those edits available for export even if the other tab saves again. Browsers without Web Locks can still race on simultaneous saves.
+
+Data saved under one address isn't visible under another. That's why the port is fixed and the server won't start on a different one. To move to another machine or browser, or just to keep a backup, use **Export JSON** there and **Import JSON** on the other side. Imports read every file version the app has ever written. The backup reminder uses the export time in your local time zone. Older backups that record only a date keep that date.
 
 ### Coming from an older version (port 5173)
 
@@ -65,14 +68,22 @@ Display choices (currency, theme, layout, chart range, hide amounts, transaction
 
 ## Using it
 
+On narrow screens each table row stacks its values under their column names. Edit and delete appear below each transaction.
+
 ### Recording trades
 
 <img src="docs/screenshots/record-sale.png" alt="The trade form recording a sale, with a live preview of proceeds, fees and the realized gain against the purchase it is matched with" />
+
+Save is disabled while the app looks up the price and exchange rates.
 
 Enter each trade as it appears on the broker's confirmation:
 - **Units and price per unit**, in the instrument's own currency.
 - **The amount that actually settled**, which can be in that currency, EUR or USD.
 - **Fees**, in whichever currency they were charged.
+
+Some brokers print only the all-in figure in your currency: what a purchase cost with fees, or what a sale left after them, with the fees in the stock's currency. Bankinter calls it "Total líquido". Tick **The total includes the fees** and type that figure. The app takes the fees back out at the rate the amounts imply and stores the amount before fees, so the trade adds back up to the broker's total.
+
+When you edit a trade, the form shows the stored amount before fees. Ticking the box converts that figure to the all-in total and the preview shows the amount before fees. Unticking converts the current total back using the fees now in the form. Saving without edits keeps the original amounts and rates. Amounts in the form are shown without leftover binary decimals.
 
 When the settled amount is in another currency, the rate it implies is recorded as that trade's FX rate. The preview then shows how far it was from the ECB rate. For a sale, the preview also shows the realized gain and which purchases it's matched with. A sale of more shares than you held is refused.
 
@@ -110,6 +121,26 @@ The ◐ button opens the theme and layout picker. Your choice is remembered, and
 **Hide amounts** replaces every figure that would reveal the portfolio's size with `•••`. That includes values, costs, cash, dividends, share counts, the chart's money axis and scale, and amounts typed into the forms. Returns, weights and per-share prices stay visible. The ◐ button stays highlighted while amounts are hidden, so a screenshot is never taken in the wrong mode by accident.
 
 ![Hidden amounts: every value is •••, while returns, weights and prices stay visible](docs/screenshots/hidden-amounts.png)
+
+### After tax (Spain)
+
+Under **Tax estimate** in the ◐ menu, pick **Spain** to add an **After tax** card. It estimates returns under Spain's common IRPF regime. The card is in EUR whatever the reporting currency, because Spain taxes results in EUR, and it covers the whole portfolio, so it is hidden while one stock is selected.
+
+- **Each year** lists the net result of the year's sales and the gross dividends, the tax on them, and what was kept.
+- **Sell all today** adds today's unrealized result to this year's and shows the extra tax it would cost.
+- **The totals** split what you already took out (sales and dividends after tax) from what is still on paper after tax.
+- **Tax paid, as filed.** Once a year's return is filed, enter the savings tax it charged on these stocks in the **Tax paid, as filed** panel under Trades & cash. It replaces that year's estimate, the card marks it "filed" next to the estimate, and it is saved with your trades and kept in the export. An empty amount removes it. Versions of the app without this panel ignore these amounts and leave them out of their exports; when you come back, the app restores them from a copy in this browser. If the return's savings base also held other income, such as crypto, enter the stocks' share: their part of the base times the tax.
+
+It is an estimate:
+- **Brackets.** It uses each year's savings brackets, from 19% to 30%, as if these were your only savings income. Bank interest, funds or crypto sold in the same year are taxed in the same base and reach higher brackets.
+- **Losses** follow the savings-base rules: a loss offsets gains of the same year, then up to 25% of that year's dividends since 2018, and the rest carries forward four years.
+  The earlier limits were 10% in 2015, 15% in 2016 and 20% in 2017 (Ley 35/2006, additional provision 12). Before 2016 the estimate uses 2016 brackets as an approximation.
+- **Dividends** are taken from the price source, valued at the ECB rate of each ex-date. Tax withheld abroad counts towards the Spanish tax up to the Spanish rate (the US withholds 15%, below the Spanish 19%), so it isn't added on top. Withholding above the Spanish rate isn't recovered here.
+- **Missing rates.** A USD trade saved without EUR/USD, and a dividend whose date has no ECB rate loaded, use today's rate until that changes. Transactions marks the trade "today's rate" and lets you enter EUR/USD of that day on the same row. For USD trades settled in USD, enter dollars per euro. For dividends, enter euros per unit of the dividend currency on the After tax card. Both fields accept a comma or a point. Imported dividend rates require a real date and a non-EUR currency. A saved rate takes precedence over later ECB history. Use Edit rate in Transactions or the saved dividend row to correct it, or Use automatic rate to go back to ECB history when available.
+- If a trade has an impossible date, correct it in Transactions to see the estimate again.
+- **Repurchases.** For eligible listed shares, a purchase within two calendar months before or after a loss can delay the deduction. The Sales column keeps the actual result and shows the net loss deferred or released that year. Each replacement share takes a deferred loss once, in sale-date order; a later sale of those shares releases the oldest assigned shares first. The After tax card numbers same-day sales of a stock in transaction order. It rounds the running deferred balance to cents so the displayed allocations add up. Other ways of splitting a chain of partial sales exist; the estimate does not switch between them. The estimate releases the loss as you sell replacement shares without buying again. Sell all today assumes no further purchases. Adding trades can change earlier estimates.
+- **Scope.** The app treats one ticker as one class of eligible listed shares. Check transactions across brokers, multiple listings, other markets and regional regimes separately. The app cannot identify equivalent securities or determine market eligibility. It does not apply the one-year rule for other securities.
+- **Sources.** [Ley 35/2006, arts. 33.5.f, 35, 37.2 and 49](https://www.boe.es/buscar/act.php?id=BOE-A-2006-20764) covers loss deferral, fees, FIFO and loss offsets. See also [AEAT, Manual práctico de Renta 2025, chapter 11, section E](https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c11-ganancias-perdidas-patrimoniales/ganancias-perdidas-patrimoniales-que-no-bi/perdidas-patrimoniales-que-no-se-tales.html) for partial repurchases, final disposals and the single opening purchase exception.
 
 ## How the numbers are worked out
 
@@ -160,8 +191,8 @@ src/
   domain/       calculations: ledger, FIFO, valuation, returns, history, allocation
   market/       Yahoo and Frankfurter clients
   backup/       data format: validation, migration, export
-  persistence/  localStorage
-  app/          state store and actions (refresh, trades, cash, backup)
+  persistence/  localStorage, behind the app's storage ports
+  app/          state store, actions (refresh, trades, cash, backup) and saving
   ui/           sections, forms, display menu, formatting
   styles/       components, themes, layouts, and the theme fonts
   test/         test builders, a fake market and the simulated page

@@ -109,6 +109,8 @@ export interface FakeMarket {
    fetch: (input: string | URL) => Promise<FakeResponse>;
    /** Makes every later price request for `symbol` fail, as an outage would. */
    fail: (symbol: string) => void;
+   /** Makes later FX history requests fail, so legacy rates stay unset. */
+   failFxHistory: () => void;
    /** Every URL requested so far. */
    requests: string[];
    /** Requests whose answer the app hasn't received yet. */
@@ -120,6 +122,7 @@ export function fakeMarket(now: number): FakeMarket {
    const failing = new Set<string>();
    const requests: string[] = [];
    let pending = 0;
+   let historyFails = false;
    const today = dayStart(now);
    const lastSession = (i: Instrument) => {
       // Before today's open, the latest session is the previous business day's.
@@ -306,6 +309,10 @@ export function fakeMarket(now: number): FakeMarket {
       }
 
       if (pathname === '/api/fx/v2/rates') {
+         if (historyFails && searchParams.get('from')) {
+            return { status: 503, body: { message: 'FX history unavailable' } };
+         }
+
          return rates(searchParams);
       }
 
@@ -335,6 +342,9 @@ export function fakeMarket(now: number): FakeMarket {
          }
       },
       fail: (symbol) => void failing.add(symbol),
+      failFxHistory: () => {
+         historyFails = true;
+      },
       requests,
       get pending() {
          return pending;

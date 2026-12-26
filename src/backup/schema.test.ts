@@ -164,4 +164,40 @@ describe('parsePortfolio', () => {
          expect(() => parsePortfolio({ trades: [{ ...trade, side: 'short' }], cash: {} })).toThrow('Trade #1 is malformed');
       });
    });
+
+   describe('tax paid', () => {
+      it('keeps the tax paid per year, and leaves it out of files without it', () => {
+         expect(parsePortfolio({ trades: [], cash: {}, taxPaid: { 2024: 812.5, 2025: 0 } }).taxPaid).toEqual({ 2024: 812.5, 2025: 0 });
+         expect(parsePortfolio({ trades: [], cash: {} })).not.toHaveProperty('taxPaid');
+         expect(parsePortfolio({ trades: [], cash: {}, taxPaid: {} })).not.toHaveProperty('taxPaid');
+      });
+
+      it('rejects a year or amount that is not one', () => {
+         expect(() => parsePortfolio({ trades: [], cash: {}, taxPaid: { '<b>': 1 } })).toThrow('The tax paid for a year is malformed');
+         expect(() => parsePortfolio({ trades: [], cash: {}, taxPaid: { 2024: -1 } })).toThrow('The tax paid for 2024 is malformed');
+         expect(() => parsePortfolio({ trades: [], cash: {}, taxPaid: [1] })).toThrow('The tax paid per year is malformed');
+      });
+   });
+
+   describe('day rates', () => {
+      it('keeps a rate entered for a date and currency', () => {
+         expect(parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10:USD': 0.8 } }).dayRates).toEqual({
+            '2024-06-10:USD': 0.8,
+         });
+         expect(parsePortfolio({ trades: [], cash: {} })).not.toHaveProperty('dayRates');
+      });
+
+      it.each(['2024-02-31:USD', '2024-02-29:EUR'])('rejects an impossible dividend conversion for %s', (key) => {
+         expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { [key]: 1.25 } })).toThrow('day rate');
+      });
+
+      it('rejects a key or rate that is not one', () => {
+         expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10': 0.8 } })).toThrow(
+            'The day rate for 2024-06-10 is malformed',
+         );
+         expect(() => parsePortfolio({ trades: [], cash: {}, dayRates: { '2024-06-10:USD': 0 } })).toThrow(
+            'The day rate for 2024-06-10 is malformed',
+         );
+      });
+   });
 });

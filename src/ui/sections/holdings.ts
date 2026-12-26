@@ -2,7 +2,7 @@ import type { Reporting } from '../../domain/types';
 import type { Holding } from '../../domain/valuation';
 import { esc } from '../dom';
 import { pct, share, time, tone } from '../format';
-import { sub, weightCell } from './common';
+import { labelCells, sub, weightCell } from './common';
 import type { RenderContext } from './context';
 
 /** Open positions and cash; sold-out symbols live in the realized table, unless their ledger needs attention. */
@@ -59,6 +59,8 @@ export function renderHoldings(el: HTMLElement, ctx: RenderContext): void {
       </table>
     </div>
   `;
+
+   labelCells(el);
 }
 
 function holdingRow(h: Holding, base: Reporting, { state, focused, fmt }: RenderContext): string {

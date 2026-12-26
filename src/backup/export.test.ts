@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { Trade } from '../domain/types';
 import { summarize } from '../domain/valuation';
 import { at, lot, NOW, quote, sell } from '../test/fixtures';
 import { buildExport, fingerprint } from './export';
-import { parsePortfolio } from './schema';
+import { parsePortfolio, parseSnapshots } from './schema';
 
 describe('buildExport', () => {
    const fx = { USD: 1, EUR: 0.8 };
@@ -40,6 +41,56 @@ describe('buildExport', () => {
 
    it('imports back to the same ledger, ignoring computed figures', () => {
       expect(parsePortfolio(JSON.parse(JSON.stringify(out))).trades).toEqual(trades);
+   });
+});
+
+describe('export round trip', () => {
+   const fx = { USD: 1, EUR: 0.8 };
+   const quotes = { A: quote('A', 'EUR', 60), B: quote('B', 'USD', 14) };
+   // Entered out of date order, with two same-day buys of B at different prices.
+   const ledger = [
+      sell({ symbol: 'B', quantity: 3, gross: 36, date: '2026-03-02' }),
+      lot({ id: 'b-dear', symbol: 'B', quantity: 2, gross: 30, date: '2026-01-05' }),
+      lot({ id: 'b-cheap', symbol: 'B', quantity: 2, gross: 20, date: '2026-01-05' }),
+      lot({
+         symbol: 'A',
+         currency: 'EUR',
+         fxRate: 1.1,
+         eurUsd: 1.1,
+         quantity: 1,
+         gross: 50,
+         settled: 55,
+         settledIn: 'USD',
+         fees: 2,
+         feeCurrency: 'USD',
+         feeFxRate: 1,
+         date: '2025-06-03',
+      }),
+   ];
+   const portfolio = { trades: ledger, cash: { EUR: 100 } };
+   const snapshots = [
+      { date: '2026-08-07', totalUsd: 90, investedUsd: 80, cashUsd: 10, costUsd: 70 },
+      { date: '2026-11-05', totalUsd: 100, investedUsd: 90, cashUsd: 10, costUsd: 75, costEur: 68, eurUsd: 1.1 },
+   ];
+   const usd = summarize(portfolio, quotes, fx, 'USD', NOW);
+   const file = JSON.parse(
+      JSON.stringify(buildExport(portfolio, snapshots, usd, summarize(portfolio, quotes, fx, 'EUR', NOW), {}, new Date(NOW))),
+   ) as unknown;
+   const back = parsePortfolio(file);
+   const byId = (ts: Trade[]) => [...ts].sort((a, b) => a.id.localeCompare(b.id));
+
+   it('restores every trade field, the cash and the history', () => {
+      expect(byId(back.trades)).toEqual(byId(ledger));
+      expect(back.cash).toEqual(portfolio.cash);
+      expect(parseSnapshots((file as { snapshots: unknown }).snapshots)).toEqual(snapshots);
+   });
+
+   it('reorders by date, but keeps same-day trades of a symbol as entered, since that decides the lots a sale consumes', () => {
+      expect(back.trades.map((t) => t.id)).toEqual(['buy-A-2025-06-03', 'b-dear', 'b-cheap', 'sell-B-2026-03-02']);
+      const restored = summarize(back, quotes, fx, 'USD', NOW);
+
+      expect(restored.sales.map((s) => s.lots.map((l) => l.buy.id))).toEqual([['b-dear', 'b-cheap']]);
+      expect(restored.realized).toBe(usd.realized);
    });
 });
 

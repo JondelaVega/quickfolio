@@ -3,7 +3,7 @@ import type { PriceProvider, RateProvider } from '../../app/ports';
 import { lookupQuote } from '../../app/refresh';
 import type { AppStore } from '../../app/state';
 import {
-   commitTrades,
+   commitTrade,
    deleteTrade,
    deletionConflict,
    PAY_CURRENCIES,
@@ -16,7 +16,7 @@ import { isSymbol } from '../../domain/codes';
 import { sharesHeld, type Match } from '../../domain/ledger';
 import type { Quote } from '../../domain/market';
 import { today } from '../../domain/time';
-import { conversionCost, impliedEurUsd, type TradeInput } from '../../domain/trade';
+import { amountField, conversionCost, impliedEurUsd, settledBeforeFees, settledWithFees, type TradeInput } from '../../domain/trade';
 import { BASE, CASH_CURRENCY, type Side, type Trade } from '../../domain/types';
 import { $, field } from '../dom';
 import { createFormat, pct, share, type Format } from '../format';
@@ -24,6 +24,16 @@ import { createFormat, pct, share, type Format } from '../format';
 const DEFAULT_STATUS: Record<Side, string> = {
    buy: 'One entry per purchase, as on the trade confirmation.',
    sell: 'Matched against your oldest purchases first (FIFO). Cash is not changed: update it yourself.',
+};
+
+/** The total's label with fees excluded or included, and the checkbox that switches between them. */
+const SETTLED_LABEL: Record<Side, { excl: string; incl: string; checkbox: string }> = {
+   buy: { excl: 'Total paid, excl. fees', incl: 'Total paid, incl. fees', checkbox: 'The total includes the fees' },
+   sell: {
+      excl: 'Total received, before fees',
+      incl: 'Total received, after fees',
+      checkbox: 'The total is what was left after the fees',
+   },
 };
 
 export interface TradeFormDeps {
@@ -55,6 +65,8 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
    const settledInput = field(form, 'settled');
    const settledInInput = field<HTMLSelectElement>(form, 'settledIn');
    const feeCurrencyInput = field<HTMLSelectElement>(form, 'feeCurrency');
+   /** Checked when the total is the broker's all-in figure, fees included (paid) or deducted (received). */
+   const inclFeesInput = field(form, 'settledInclFees');
 
    let side: Side = 'buy';
    let editingId: string | undefined;
@@ -67,6 +79,13 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
    let feeCurrencyTouched = false;
    /** Guards against an older preview landing after a newer one. */
    let previewRequest = 0;
+   /**
+    * Amounts of the trade being edited, as stored. The fields show a shorter figure; saving without a change
+    * keeps these so an edit that only opens the form does not rewrite the ledger.
+    */
+   let editStored: Trade | undefined;
+   /** Settled amount last written by the fee checkbox, so a later conversion starts from the stored figure. */
+   let settledFromFees: number | undefined;
 
    const fmt = (): Format => {
       const { view, market } = store.get();
@@ -92,7 +111,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
       const noun = next === 'buy' ? 'purchase' : 'sale';
 
-      $('#settled-label').textContent = next === 'buy' ? 'Total paid, excl. fees' : 'Total received, before fees';
+      setSettledLabels();
       $('#lot-submit').textContent = `Save ${noun}`;
 
       if (!editingId) {
@@ -101,6 +120,55 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
       setStatus(holdingNote() || DEFAULT_STATUS[next]);
       void updatePreview();
+   }
+
+   function setSettledLabels(): void {
+      const incl = inclFeesInput.checked;
+
+      $('#settled-label').textContent = SETTLED_LABEL[side][incl ? 'incl' : 'excl'];
+      $('#settled-incl-label').textContent = SETTLED_LABEL[side].checkbox;
+   }
+
+   /** A USD trade settled in USD can carry a rate entered by hand. Keep it when editing the same day's amounts. */
+   function rateSource(input: TradeInput, date: string): TradeFormDeps['rates'] {
+      const current = store.get().portfolio.trades.find((t) => t.id === editingId);
+      const eurUsd = current?.eurUsd;
+
+      if (
+         current &&
+         eurUsd &&
+         current.symbol === symbolInput.value &&
+         current.date === date &&
+         current.settledIn === BASE &&
+         input.currency === BASE &&
+         input.settledIn === BASE
+      ) {
+         return { getReferenceRates: () => Promise.resolve({ eurUsd, usdPerUnit: 1 }) };
+      }
+
+      return deps.rates;
+   }
+
+   /**
+    * The form's amounts with the total taken back to before fees when it includes them, as the trade is stored.
+    * A string says why that isn't possible.
+    */
+   async function beforeFees(input: TradeInput, date: string): Promise<TradeInput | string> {
+      if (!inclFeesInput.checked) {
+         return input;
+      }
+
+      // Fees in a third currency are converted at the ECB rate; the others need no rate.
+      const needsRate = input.fees > 0 && input.feeCurrency !== input.settledIn && input.feeCurrency !== input.currency;
+      const ref = needsRate ? await ratesFor(input, date, rateSource(input, date)).catch(() => undefined) : undefined;
+
+      if (needsRate && !ref) {
+         return `Could not get the ECB rates for ${date} to convert the fees.`;
+      }
+
+      const settled = settledBeforeFees(input, ref);
+
+      return settled === undefined ? `The fees are more than the total ${side === 'buy' ? 'paid' : 'received'}.` : { ...input, settled };
    }
 
    /** What the symbol lookup found, plus the shares held when recording a sale. */
@@ -138,15 +206,22 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
    /** The form's amounts, or undefined while any required one is missing. */
    function readInput(): TradeInput | undefined {
-      const currency = draftQuote?.currency;
+      const currency = draftQuote?.currency ?? (symbolInput.value === editStored?.symbol ? editStored.currency : undefined);
+      const stored = (field: 'quantity' | 'unitPrice' | 'settled' | 'fees', shown: string) =>
+         editStored && shown === amountField(editStored[field]) ? editStored[field] : Number(shown);
+      const settledShown = settledInput.value;
+      const settled =
+         settledFromFees !== undefined && settledShown === amountField(settledFromFees)
+            ? settledFromFees
+            : stored('settled', settledShown);
       const input = {
          side,
          currency: currency ?? '',
-         quantity: Number(quantityInput.value),
-         unitPrice: Number(unitPriceInput.value),
-         settled: Number(settledInput.value),
+         quantity: stored('quantity', quantityInput.value),
+         unitPrice: stored('unitPrice', unitPriceInput.value),
+         settled,
          settledIn: settledInInput.value,
-         fees: Number(feesInput.value || 0),
+         fees: stored('fees', feesInput.value || '0'),
          feeCurrency: feeCurrencyInput.value,
       };
 
@@ -185,27 +260,40 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
    /** Shows amounts, the rate they imply and, for a sale, the realized gain while the user types. */
    async function updatePreview(): Promise<void> {
+      const request = ++previewRequest;
       const currency = draftQuote?.currency;
       const quantity = Number(quantityInput.value);
       const unitPrice = Number(unitPriceInput.value);
 
       // Settled in the instrument's own currency: the total is normally just units × price.
-      if (currency && !settledTouched && settledInInput.value === currency && quantity > 0 && unitPrice > 0) {
+      if (currency && !settledTouched && !inclFeesInput.checked && settledInInput.value === currency && quantity > 0 && unitPrice > 0) {
          settledInput.value = (quantity * unitPrice).toFixed(2);
       }
 
-      const input = readInput();
+      const entered = readInput();
       const date = dateInput.value;
 
-      if (!input || !date || !draftQuote) {
+      if (!entered || !date || !draftQuote) {
          preview.hidden = true;
 
          return;
       }
 
       const quote = draftQuote;
-      const request = ++previewRequest;
-      const ref = await ratesFor(input, date, deps.rates).catch(() => undefined);
+      const input = await beforeFees(entered, date);
+
+      if (request !== previewRequest) {
+         return;
+      }
+
+      if (typeof input === 'string') {
+         preview.textContent = input;
+         preview.hidden = false;
+
+         return;
+      }
+
+      const ref = await ratesFor(input, date, rateSource(input, date)).catch(() => undefined);
 
       if (request !== previewRequest) {
          return;
@@ -215,7 +303,9 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       const gross = input.quantity * input.unitPrice;
       const parts = [`${input.side === 'buy' ? 'Cost' : 'Proceeds'} ${money(gross, input.currency)}`];
 
-      if (input.settledIn !== input.currency) {
+      if (inclFeesInput.checked) {
+         parts.push(`${money(input.settled, input.settledIn)} before fees`);
+      } else if (input.settledIn !== input.currency) {
          parts.push(`${input.side === 'buy' ? 'paid' : 'received'} ${money(input.settled, input.settledIn)}`);
       }
 
@@ -303,6 +393,8 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       settledTouched = false;
       settledInTouched = false;
       feeCurrencyTouched = false;
+      editStored = undefined;
+      settledFromFees = undefined;
       applyCurrency(undefined);
       preview.hidden = true;
       $('#lot-cancel').hidden = true;
@@ -325,10 +417,14 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       feeCurrencyTouched = true;
       symbolInput.value = t.symbol;
       dateInput.value = t.date;
-      quantityInput.value = String(t.quantity);
-      unitPriceInput.value = String(t.unitPrice);
-      settledInput.value = String(t.settled);
-      feesInput.value = String(t.fees);
+      quantityInput.value = amountField(t.quantity);
+      unitPriceInput.value = amountField(t.unitPrice);
+      settledInput.value = amountField(t.settled);
+      feesInput.value = amountField(t.fees);
+      editStored = t;
+      settledFromFees = undefined;
+      // Trades store the total before fees.
+      inclFeesInput.checked = false;
       const options = [...new Set([t.currency, ...PAY_CURRENCIES])];
 
       setOptions(settledInInput, options, t.settledIn);
@@ -353,6 +449,7 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
 
    settledInput.addEventListener('input', () => {
       settledTouched = settledInput.value !== '';
+      settledFromFees = undefined;
       void updatePreview();
    });
    settledInInput.addEventListener('change', () => {
@@ -369,42 +466,137 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
       feeCurrencyTouched = true;
       void updatePreview();
    });
+   inclFeesInput.addEventListener('change', () => {
+      setSettledLabels();
+      void convertSettledField();
+   });
+
+   /**
+    * When the fee checkbox flips on a total already in the field, rewrite that total so it matches the new
+    * meaning, and leave the preview to show the calculation. Unchecking puts the previous figure back.
+    */
+   async function convertSettledField(): Promise<void> {
+      const entered = readInput();
+      const date = dateInput.value;
+
+      if (!entered || !date) {
+         void updatePreview();
+
+         return;
+      }
+
+      const include = inclFeesInput.checked;
+      const needsRate = entered.fees > 0 && entered.feeCurrency !== entered.settledIn && entered.feeCurrency !== entered.currency;
+
+      // Keep the old meaning until the conversion succeeds. Ignore a late quote after another edit.
+      inclFeesInput.checked = !include;
+      setSettledLabels();
+      const request = ++previewRequest;
+      const ref = needsRate ? await ratesFor(entered, date, rateSource(entered, date)).catch(() => undefined) : undefined;
+
+      if (request !== previewRequest) {
+         return;
+      }
+
+      const next = include ? settledWithFees(entered, ref) : settledBeforeFees(entered, ref);
+
+      if (next === undefined) {
+         setStatus(
+            needsRate && !ref
+               ? `Could not get the ECB rates for ${date} to convert the fees.`
+               : `The fees are more than the total ${side === 'buy' ? 'paid' : 'received'}.`,
+            true,
+         );
+         void updatePreview();
+
+         return;
+      }
+
+      inclFeesInput.checked = include;
+      setSettledLabels();
+      settledFromFees = !include && editStored && amountField(next) === amountField(editStored.settled) ? editStored.settled : next;
+      settledInput.value = amountField(next);
+      settledTouched = true;
+      void updatePreview();
+   }
+
    $('#lot-cancel').addEventListener('click', reset);
 
    /** Saves the trade, or says why it can't be saved. */
    async function submit(): Promise<void> {
+      // The form may be cleared while this waits for the symbol and rates; the trade still replaces the one being edited.
+      const replacing = editingId;
+      const original = editStored;
+      const draft = readInput();
+
+      // A no-op must not replace old totals, rates or a newer version saved in another tab.
+      if (
+         original &&
+         draft &&
+         !inclFeesInput.checked &&
+         original.date === dateInput.value &&
+         original.symbol === symbolInput.value &&
+         original.side === side &&
+         original.quantity === draft.quantity &&
+         original.unitPrice === draft.unitPrice &&
+         original.settled === draft.settled &&
+         original.settledIn === draft.settledIn &&
+         original.fees === draft.fees &&
+         original.feeCurrency === draft.feeCurrency
+      ) {
+         reset();
+
+         return;
+      }
+
       const quote = await resolveSymbol();
 
       if (!quote) {
          return;
       }
 
-      const input = readInput();
+      const entered = readInput();
 
-      if (!input) {
+      if (!entered) {
          return setStatus(`Enter units, price per unit and the total ${side === 'buy' ? 'paid' : 'received'}.`, true);
       }
 
       const date = dateInput.value;
+      const input = await beforeFees(entered, date);
+
+      if (typeof input === 'string') {
+         return setStatus(input, true);
+      }
+
       const result = await prepareTrade(
          store.get(),
-         { input, quote, date, replacing: editingId },
-         editingId ?? crypto.randomUUID(),
-         deps.rates,
+         { input, quote, date, replacing },
+         replacing ?? crypto.randomUUID(),
+         rateSource(input, date),
       );
 
       if ('problem' in result) {
          return setStatus(problemMessage(result.problem, quote.symbol, input, date), true);
       }
 
-      commitTrades(store, result.trades, quote);
+      commitTrade(store, result.trade, replacing, quote);
       reset();
       deps.refresh();
    }
 
+   const submitButton = $<HTMLButtonElement>('#lot-submit');
+
    form.addEventListener('submit', (event) => {
       event.preventDefault();
-      void submit();
+
+      if (submitButton.disabled) {
+         return;
+      }
+
+      submitButton.disabled = true;
+      void submit().finally(() => {
+         submitButton.disabled = false;
+      });
    });
 
    $('#lots').addEventListener('click', (event) => {
@@ -425,18 +617,26 @@ export function mountTradeForm(store: AppStore, deps: TradeFormDeps): TradeForm 
          const warning = conflict ? `\n\nThe sale of ${conflict.sale.date} would then sell more shares than were held.` : '';
 
          if (confirm(`Remove the ${t.symbol} ${t.side === 'buy' ? 'purchase' : 'sale'} of ${t.date}?${warning}`)) {
-            deleteTrade(store, del);
-
             if (editingId === del) {
                reset();
             }
+
+            deleteTrade(store, del);
          }
       }
    });
 
-   // Amounts in the preview follow the hide switch and the reporting currency.
+   // Another tab may change the ledger: an edit of a trade it removed is abandoned, and the preview is redone.
+   // Amounts in the preview also follow the hide switch and the reporting currency.
    store.subscribe((s, prev) => {
-      if (s.view.hideAmounts !== prev.view.hideAmounts || s.view.reporting !== prev.view.reporting) {
+      if (editingId && s.portfolio !== prev.portfolio && !s.portfolio.trades.some((t) => t.id === editingId)) {
+         reset();
+         setStatus('The trade being edited was removed in another tab.', true);
+
+         return;
+      }
+
+      if (s.portfolio !== prev.portfolio || s.view.hideAmounts !== prev.view.hideAmounts || s.view.reporting !== prev.view.reporting) {
          void updatePreview();
       }
    });

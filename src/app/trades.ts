@@ -3,7 +3,7 @@ import { message } from '../domain/errors';
 import { firstOversold, type Match } from '../domain/ledger';
 import type { Quote } from '../domain/market';
 import { buildTrade, impliedEurUsd, type ReferenceRates, type TradeInput } from '../domain/trade';
-import { BASE, CASH_CURRENCY, type Trade } from '../domain/types';
+import { BASE, CASH_CURRENCY, type Portfolio, type Trade } from '../domain/types';
 import { summarize, type Sale } from '../domain/valuation';
 import type { RateProvider } from './ports';
 import type { AppState, AppStore } from './state';
@@ -30,9 +30,12 @@ export type TradeProblem =
    | { kind: 'oversold'; match: Match; trade: Trade }
    | { kind: 'invalid'; reason: string };
 
-/** The ledger with `trade` added, or replacing the trade with id `replacing`. */
+/**
+ * The ledger with `trade` added, or replacing the trade with id `replacing`. An edit of a trade that
+ * is no longer there (another tab removed it) is added as a new trade rather than lost.
+ */
 const withTrade = (trades: Trade[], trade: Trade, replacing: string | undefined): Trade[] =>
-   replacing ? trades.map((t) => (t.id === replacing ? trade : t)) : [...trades, trade];
+   replacing && trades.some((t) => t.id === replacing) ? trades.map((t) => (t.id === replacing ? trade : t)) : [...trades, trade];
 
 /**
  * Reference rates for the trade, or for a straight EUR↔USD conversion the
@@ -130,11 +133,15 @@ export function previewSale(
    return { sale: s.sales.find((x) => x.trade.id === trade.id) };
 }
 
-/** Saves a prepared ledger, keeping the quote looked up for it so the trade is valued before the next refresh. */
-export function commitTrades(store: AppStore, trades: Trade[], quote: Quote): void {
+/**
+ * Saves a prepared trade, keeping the quote looked up for it so the trade is valued before the next
+ * refresh. It goes into the ledger as it is now, not as it was when prepared: preparing waits for
+ * rates, and another tab may have saved trades meanwhile.
+ */
+export function commitTrade(store: AppStore, trade: Trade, replacing: string | undefined, quote: Quote): void {
    store.update((s) => ({
       ...s,
-      portfolio: { ...s.portfolio, trades },
+      portfolio: { ...s.portfolio, trades: withTrade(s.portfolio.trades, trade, replacing) },
       market: { ...s.market, quotes: { ...s.market.quotes, [quote.symbol]: quote } },
    }));
 }
@@ -156,6 +163,68 @@ export function deletionConflict({ portfolio, market }: AppState, id: string): M
 
 export const deleteTrade = (store: AppStore, id: string): void =>
    store.update((s) => ({ ...s, portfolio: { ...s.portfolio, trades: s.portfolio.trades.filter((t) => t.id !== id) } }));
+
+/** Records the tax paid on the portfolio's results in `year` as filed; undefined removes it, and the estimate shows again. */
+export function setTaxPaid(store: AppStore, year: string, amount: number | undefined): void {
+   store.update((s) => {
+      const taxPaid = { ...s.portfolio.taxPaid };
+
+      if (amount === undefined) {
+         delete taxPaid[year];
+      } else {
+         taxPaid[year] = amount;
+      }
+
+      const portfolio: Portfolio = { ...s.portfolio, taxPaid };
+
+      // An empty record is left out, so a portfolio without any reads as it did before taxPaid existed.
+      if (Object.keys(taxPaid).length === 0) {
+         delete portfolio.taxPaid;
+      }
+
+      return { ...s, portfolio };
+   });
+}
+
+/** Records EUR/USD on a trade that was saved without it, so EUR figures stop using today's rate. */
+export function setTradeEurUsd(store: AppStore, id: string, eurUsd: number | undefined): void {
+   if (eurUsd !== undefined && (!(eurUsd > 0) || !Number.isFinite(eurUsd))) {
+      return;
+   }
+
+   store.update((s) => ({
+      ...s,
+      portfolio: {
+         ...s.portfolio,
+         trades: s.portfolio.trades.map((t) => (t.id === id ? { ...t, eurUsd } : t)),
+      },
+   }));
+}
+
+/** Records EUR per 1 unit of `currency` on `date` for dividends whose ECB rate is not loaded. */
+export function setDayRate(store: AppStore, date: string, currency: string, eurPerUnit: number | undefined): void {
+   if (eurPerUnit !== undefined && (!(eurPerUnit > 0) || !Number.isFinite(eurPerUnit))) {
+      return;
+   }
+
+   store.update((s) => {
+      const key = `${date}:${currency}`;
+      const dayRates = { ...s.portfolio.dayRates };
+      const portfolio: Portfolio = { ...s.portfolio, dayRates };
+
+      if (eurPerUnit === undefined) {
+         delete dayRates[key];
+
+         if (!Object.keys(dayRates).length) {
+            delete portfolio.dayRates;
+         }
+      } else {
+         dayRates[key] = eurPerUnit;
+      }
+
+      return { ...s, portfolio };
+   });
+}
 
 /** Sets the cash balance; zero removes it. */
 export function setCash(store: AppStore, amount: number): void {

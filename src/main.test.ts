@@ -2,6 +2,8 @@
 // controls, with prices from a fake market. Calculations are tested next to their code; these tests
 // check the wiring between the sections, the forms, the store and browser storage.
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Trade } from './domain/types';
+import { lot } from './test/fixtures';
 import { KEYS } from './persistence/storage';
 import { closePage, openPage, type Page, type PageOptions } from './test/page';
 
@@ -123,8 +125,10 @@ const stored = (page: Page): Record<string, string> =>
    );
 const storedPortfolio = (page: Page) =>
    JSON.parse(page.storage.getItem(KEYS.portfolio)!) as {
-      trades: { id: string; quantity: number }[];
+      trades: Pick<Trade, 'id' | 'quantity' | 'settled' | 'eurUsd'>[];
       cash: Record<string, number>;
+      taxPaid?: Record<string, number>;
+      dayRates?: Record<string, number>;
    };
 
 /** Each holding as [symbol, shares], in table order; cash is left out. */
@@ -277,6 +281,12 @@ describe('hiding amounts', () => {
       // Share counts reveal the size too, though they aren't money.
       expect(holdings(page).map(([, shares]) => shares)).toEqual(['•••', '•••', '•••']);
 
+      // The after-tax card shows only rates.
+      await page.click('[data-tax-choice="ES"]');
+      expect(page.$('#tax').hidden).toBe(false);
+      expect(visibleAmounts(page)).toEqual([]);
+      expect(page.text('#tax')).toMatch(/\d+\.\d%/);
+
       await page.click('#holdings [data-focus="NOKIA.HE"]');
       expect(visibleAmounts(page)).toEqual([]);
 
@@ -324,7 +334,241 @@ describe('the display menu', () => {
    });
 });
 
+describe('the tax estimate', () => {
+   it.each(['2024-13-01', '2024-02-31'])('keeps the ledger accessible when a sale has the impossible date %s', async (date) => {
+      const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-01-01' });
+      const trades = [buy, { ...buy, side: 'sell', date, settled: 60, gross: 60, unitPrice: 6, id: 'exit' }];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }), [KEYS.tax]: 'ES' } });
+
+      expect(page.text('#tax')).toContain('Check the trade dates');
+      expect(page.text('#lots')).toContain(date);
+   });
+
+   it("marks a trade and a dividend that still use today's rate, and keeps a day rate typed there", async () => {
+      const buy = lot({ symbol: 'AAPL', quantity: 10, gross: 1000, date: '2024-01-03', currency: 'USD' });
+      const page = await open({
+         storage: { [KEYS.portfolio]: JSON.stringify({ trades: [buy], cash: {} }), [KEYS.tax]: 'ES' },
+         market: (market) => market.failFxHistory(),
+      });
+
+      expect(page.text('#lots')).toContain("today's rate");
+      expect(page.text('#tax')).toContain("today's rate");
+
+      const tradeRate = page.$<HTMLInputElement>('[data-rate-trade]');
+
+      tradeRate.value = '1.25';
+      await page.click('[data-set-rate]');
+      expect(storedPortfolio(page).trades[0]!.eurUsd).toBe(1.25);
+      expect(page.text('#lots')).not.toContain("today's rate");
+
+      expect(page.$$('[data-day-rate]').length).toBeGreaterThan(0);
+
+      const count = page.$$('[data-day-rate]').length;
+
+      for (let i = 0; i < count; i++) {
+         const day = page.$<HTMLInputElement>('[data-day-rate][value=""]');
+         const button = day.closest('.rate-gap')!.querySelector('button')!;
+
+         day.value = '0.8';
+         await page.click(button);
+      }
+
+      const saved = JSON.parse(page.storage.getItem(KEYS.portfolio)!) as { dayRates: Record<string, number> };
+
+      expect(Object.values(saved.dayRates)).toContain(0.8);
+      expect(page.text('#tax')).not.toContain("today's rate");
+   });
+
+   it('accepts comma rates, allows corrections and restores automatic rates on request', async () => {
+      const buy = lot({ symbol: 'AAPL', quantity: 10, gross: 1000, date: '2024-01-03' });
+      const page = await open({
+         storage: { [KEYS.portfolio]: JSON.stringify({ trades: [buy], cash: {} }), [KEYS.tax]: 'ES' },
+         market: (market) => market.failFxHistory(),
+      });
+      const key = page.$<HTMLInputElement>('[data-day-rate]').dataset.dayRate!;
+      const enter = async (target: Page, selector: string, button: string, value: string) => {
+         target.$<HTMLInputElement>(selector).value = value;
+         await target.click(button);
+      };
+
+      await enter(page, '[data-rate-trade]', '[data-set-rate]', '1,20');
+      expect(storedPortfolio(page).trades[0]!.eurUsd).toBe(1.2);
+      await enter(page, '[data-rate-trade]', '[data-set-rate]', '1.25');
+      await enter(page, '[data-day-rate]', '[data-set-day-rate]', '0,7');
+      await enter(page, `[data-day-rate="${key}"]`, `[data-set-day-rate="${key}"]`, '0,8');
+      expect(storedPortfolio(page).dayRates).toEqual({ [key]: 0.8 });
+      await page.click('[data-edit]');
+      await page.fill('#lot-form', { fees: '3' });
+      await page.submit('#lot-form');
+      expect(storedPortfolio(page).trades[0]!.eurUsd).toBe(1.25);
+
+      const next = await reload(page);
+
+      expect(storedPortfolio(next).trades[0]!.eurUsd).toBe(1.25);
+      expect(storedPortfolio(next).dayRates).toEqual({ [key]: 0.8 });
+      expect(next.text('#tax')).toContain('EUR per 1 USD');
+      expect(next.text('#lots')).toContain('USD per 1 EUR');
+      await next.click('[data-clear-rate]');
+      expect(storedPortfolio(next).trades[0]!.eurUsd).not.toBe(1.25);
+      await next.click('[data-clear-day-rate]');
+      expect(storedPortfolio(next).dayRates).toBeUndefined();
+      expect(next.storage.getItem(KEYS.dayRates)).toBeNull();
+      expect(next.text('#tax')).not.toContain("today's rate");
+   });
+
+   it('reconciles fractional cents on two sales of the same symbol on the same day', async () => {
+      const row = (id: string, date: string, quantity: number, gross: number) =>
+         lot({
+            id,
+            date,
+            symbol: 'NOKIA.HE',
+            currency: 'EUR',
+            fxRate: 1.1,
+            quantity: Math.abs(quantity),
+            side: quantity < 0 ? 'sell' : 'buy',
+            gross,
+         });
+      // Each share cost 31/3. Two losses of 1/3 round to 0.67 together, not 0.66.
+      const trades = [
+         row('opening', '2024-01-02', 3, 31),
+         row('first', '2024-09-10', -1, 10),
+         row('second', '2024-09-10', -1, 10),
+         row('replacement', '2024-09-20', 2, 20),
+      ];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }), [KEYS.tax]: 'ES' } });
+
+      expect(page.text('#tax')).toContain('Deferred €0.67');
+      const rows = page.$$('#tax .rate-gap').map((r) => r.textContent);
+
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toContain('deferred €0.33');
+      expect(rows[1]).toContain('deferred €0.34');
+      expect(rows[1]).toContain('2024-09-20 (€0.34)');
+      expect(rows[0]).toContain('sale 1');
+      expect(rows[1]).toContain('sale 2');
+   });
+
+   it('labels the estimate, separates deferred losses and masks them with the rest of the portfolio', async () => {
+      const buy = lot({ symbol: 'NOKIA.HE', quantity: 10, gross: 100, currency: 'EUR', fxRate: 1.1, date: '2024-02-01' });
+      const trades = [
+         buy,
+         { ...buy, side: 'sell', date: '2024-12-20', settled: 60, gross: 60, unitPrice: 6, id: 'exit' },
+         { ...buy, date: '2025-01-10', id: 'back' },
+      ];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }), [KEYS.tax]: 'ES' } });
+
+      expect(page.text('#tax')).toContain('Estimate for Spain');
+      expect(page.text('#tax')).toContain('Deferred €40.00');
+      // The loss is deferred, leaving the fake market's €0.30 dividend taxable.
+      expect(page.text('#tax')).toContain('Est. base €0.30');
+      expect(page.text('#tax')).toContain('Losses still deferred: €40.00');
+      expect(page.text('#tax')).toContain('Each replacement share takes a deferred loss once, in sale-date order');
+      expect(page.text('#tax')).toContain('deferred €40.00');
+      await page.click('#hide-amounts');
+      expect(page.text('#tax')).not.toContain('40.00');
+   });
+
+   it('keeps the column names beside values when the tables stack on a phone', async () => {
+      const page = await open({ storage: { [KEYS.portfolio]: SAMPLE, [KEYS.tax]: 'ES' } });
+
+      for (const id of ['holdings', 'realized', 'lots', 'tax']) {
+         const headings = page.$$(`#${id} th`).map((th) => th.textContent.trim());
+
+         expect(headings.length).toBeGreaterThan(1);
+
+         for (const row of page.$$(`#${id} tbody tr`)) {
+            expect(Array.from(row.querySelectorAll('td'), (cell) => cell.dataset.label)).toEqual(headings);
+         }
+      }
+   });
+
+   it('is off until chosen, then shows each year after Spanish tax and remembers the choice', async () => {
+      const page = await open();
+
+      expect(page.$('#tax').hidden).toBe(true);
+      await page.click('[data-tax-choice="ES"]');
+
+      expect(page.$('[data-tax-choice="ES"]').getAttribute('aria-pressed')).toBe('true');
+      expect(page.storage.getItem(KEYS.tax)).toBe('ES');
+      const rows = page.$$('#tax tbody tr').map((row) => row.querySelector('td')!.textContent.trim());
+
+      // The sample sold AAPL in 2024 and MSFT in 2025; selling what is left closes the table.
+      expect(rows).toEqual(expect.arrayContaining(['2024', '2025']));
+      expect(rows.at(-1)).toBe('Sell all today');
+      expect(page.text('#tax')).toMatch(/Total [+-]€[\d,]+ after tax/);
+      expectSoundMarkup(page);
+
+      const again = await reload(page);
+
+      expect(again.$('#tax').hidden).toBe(false);
+   });
+
+   it('is in EUR whatever the reporting currency, and hidden for a single stock', async () => {
+      const page = await open({ storage: { [KEYS.portfolio]: SAMPLE, [KEYS.tax]: 'ES', [KEYS.reporting]: 'USD' } });
+
+      expect(page.text('#tax')).toContain('in EUR · estimate');
+      expect(page.text('#tax')).not.toContain('$');
+
+      await page.click('#holdings [data-focus="AAPL"]');
+      expect(page.$('#tax').hidden).toBe(true);
+   });
+
+   it('takes the tax paid as filed for a year, keeps it in the export, and removes it again', async () => {
+      const page = await open({ storage: { [KEYS.portfolio]: SAMPLE, [KEYS.tax]: 'ES' } });
+      const row2024 = () => page.$$('#tax tbody tr').find((r) => r.querySelector('td')!.textContent.trim() === '2024')!;
+
+      expect(page.$('#tax-form').hidden).toBe(false);
+      expect(row2024().textContent).toContain('est.');
+
+      await page.fill('#tax-form', { year: '2024', taxPaid: '123.45' });
+      await page.submit('#tax-form');
+
+      expect(row2024().textContent).toContain('€123.45');
+      expect(row2024().textContent).toContain('filed');
+      expect(storedPortfolio(page).taxPaid).toEqual({ 2024: 123.45 });
+
+      await page.click('#export');
+      expect(JSON.parse(page.downloads[0]!.text)).toMatchObject({ version: 4, taxPaid: { 2024: 123.45 } });
+
+      await page.fill('#tax-form', { year: '2024', taxPaid: '' });
+      await page.submit('#tax-form');
+      expect(row2024().textContent).toContain('est.');
+      expect(storedPortfolio(page)).not.toHaveProperty('taxPaid');
+   });
+
+   it('goes away when switched off', async () => {
+      const page = await open({ storage: { [KEYS.portfolio]: SAMPLE, [KEYS.tax]: 'ES' } });
+
+      await page.click('[data-tax-choice=""]');
+      expect(page.$('#tax').hidden).toBe(true);
+      expect(page.storage.getItem(KEYS.tax)).toBeNull();
+   });
+});
+
 describe('recording trades', () => {
+   it('preserves trades saved in another tab and warns instead of replacing them', async () => {
+      const page = await open();
+      const newer = JSON.stringify({ trades: [...LOTS, ...SALES, { ...LOTS[0], id: 'other' }], cash: {} });
+
+      page.storage.setItem(KEYS.portfolio, newer);
+      await page.click('[data-delete="s1"]');
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(newer);
+      expect(warnings(page).join()).toContain('another tab');
+   });
+
+   it('ignores a second submit while preparing a trade', async () => {
+      const page = await open();
+
+      await page.fill('#lot-form', { symbol: 'NOKIA.HE', date: '2026-11-02', quantity: '2', unitPrice: '5.10' });
+      const first = page.submit('#lot-form');
+      const button = page.$<HTMLButtonElement>('#lot-submit');
+
+      expect(button.disabled).toBe(true);
+      await Promise.all([first, page.submit('#lot-form')]);
+      expect(storedPortfolio(page).trades).toHaveLength(8);
+      expect(button.disabled).toBe(false);
+   });
+
    it('records a sale, previewing the gain against the purchase it is matched with', async () => {
       const page = await open();
 
@@ -357,6 +601,7 @@ describe('recording trades', () => {
       await page.fill('#lot-form', { symbol: 'NOKIA.HE', date: '2026-11-02', quantity: '600', unitPrice: '5.10' });
       await page.submit('#lot-form');
 
+      expect(page.$<HTMLButtonElement>('#lot-submit').disabled).toBe(false);
       expect(page.text('#lot-status')).toBe('On 2026-11-02 you held only 500 NOKIA.HE shares.');
       expect(page.$('#lot-status').classList.contains('error')).toBe(true);
       expect(storedPortfolio(page).trades).toHaveLength(7);
@@ -381,6 +626,54 @@ describe('recording trades', () => {
       expectSoundMarkup(page);
    });
 
+   it('records a purchase from a total that includes the fees, storing it before fees', async () => {
+      const page = await open();
+
+      await page.click('[name="settledInclFees"]');
+      expect(page.text('#settled-label')).toBe('Total paid, incl. fees');
+
+      // As a settlement note prints it: 10 × $200 plus $24 fees, €1,735.00 in all.
+      await page.fill('#lot-form', {
+         symbol: 'AAPL',
+         date: '2026-11-02',
+         quantity: '10',
+         unitPrice: '200',
+         settledIn: 'EUR',
+         settled: '1735',
+         fees: '24',
+         feeCurrency: 'USD',
+      });
+      expect(page.text('#lot-preview')).toContain('€1,714.43 before fees');
+
+      await page.submit('#lot-form');
+      const saved = storedPortfolio(page).trades.at(-1)!;
+
+      expect(saved.settled).toBeCloseTo((1735 * 2000) / 2024, 6);
+      expect(saved.eurUsd).toBeCloseTo(2024 / 1735, 6);
+      expect(page.$<HTMLInputElement>('[name="settledInclFees"]').checked).toBe(false);
+      expect(page.text('#settled-label')).toBe('Total paid, excl. fees');
+   });
+
+   it('refuses fees larger than an all-in total', async () => {
+      const page = await open();
+
+      await page.click('[name="settledInclFees"]');
+      await page.fill('#lot-form', {
+         symbol: 'AAPL',
+         date: '2026-11-02',
+         quantity: '1',
+         unitPrice: '200',
+         settledIn: 'EUR',
+         settled: '10',
+         fees: '10',
+         feeCurrency: 'EUR',
+      });
+      await page.submit('#lot-form');
+
+      expect(page.text('#lot-status')).toBe('The fees are more than the total paid.');
+      expect(storedPortfolio(page).trades).toHaveLength(7);
+   });
+
    it('rejects a symbol that does not exist', async () => {
       const page = await open();
 
@@ -399,6 +692,90 @@ describe('recording trades', () => {
       await page.submit('#lot-form');
       expect(holdings(page)).toContainEqual(['AAPL', '45']);
       expect(storedPortfolio(page).trades.find((t) => t.id === 'x1')?.quantity).toBe(10);
+   });
+
+   it.each([
+      ['buy', 'USD', 'AAPL', 102, 98, 122],
+      ['sell', 'USD', 'AAPL', 98, 102, 118],
+      ['buy', 'EUR', 'NOKIA.HE', 102, 98, 122],
+      ['sell', 'EUR', 'NOKIA.HE', 98, 102, 118],
+   ] as const)('converts the latest total and fees on a %s in %s', async (side, currency, symbol, total, changed, revised) => {
+      const fxRate = currency === 'USD' ? 1 : 1.25;
+      const buy = lot({ id: 'buy', symbol, currency, fxRate, quantity: 10, gross: 100, fees: 2, eurUsd: 1.25 });
+      const trades = [buy, { ...buy, side: 'sell', id: 'sell', date: '2026-03-03' }];
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades, cash: {} }) } });
+      const toggle = () => page.click('[name="settledInclFees"]');
+      const value = () => Number(page.$<HTMLInputElement>('[name="settled"]').value);
+
+      await page.click('[data-edit="' + side + '"]');
+      await toggle();
+      expect(value()).toBe(total);
+      await page.fill('#lot-form', { fees: '4' });
+      await toggle();
+      expect(value()).toBe(changed);
+      await page.fill('#lot-form', { settled: '120', fees: '2' });
+      await toggle();
+      expect(value()).toBe(revised);
+      await toggle();
+      expect(value()).toBe(120);
+
+      for (const fees of ['', '0']) {
+         await page.fill('#lot-form', { fees });
+         await toggle();
+         await toggle();
+         expect(value()).toBe(120);
+      }
+
+      await page.submit('#lot-form');
+      expect(storedPortfolio(page).trades.find((t) => t.id === side)?.settled).toBe(120);
+   });
+
+   it('keeps the original rate and every amount on an unchanged edit', async () => {
+      const buy = lot({ symbol: 'AAPL', quantity: 3, gross: 100, fees: 2, eurUsd: 1.25 });
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades: [buy], cash: {} }) } });
+
+      await page.click('[data-edit]');
+      await page.submit('#lot-form');
+      expect(page.$<HTMLElement>('#lot-cancel').hidden).toBe(true);
+      expect(storedPortfolio(page).trades[0]).toEqual(buy);
+   });
+
+   it('converts an edited total when the fees box is ticked, and puts it back when unticked', async () => {
+      const settled = 1194.7603833865812;
+      const trade = {
+         id: 'fee1',
+         side: 'buy',
+         symbol: 'AAPL',
+         date: '2026-11-02',
+         quantity: 7,
+         currency: 'USD',
+         unitPrice: 200,
+         gross: 1400,
+         settled,
+         settledIn: 'EUR',
+         fees: 24.15,
+         feeCurrency: 'USD',
+         fxRate: 1,
+         feeFxRate: 1,
+         eurUsd: 1400 / settled,
+      };
+      const page = await open({ storage: { [KEYS.portfolio]: JSON.stringify({ trades: [trade], cash: {} }) } });
+
+      await page.click('[data-edit="fee1"]');
+      expect(page.$<HTMLInputElement>('#lot-form [name="settled"]').value).toBe('1194.76038339');
+      expect(page.$<HTMLInputElement>('#lot-form [name="settled"]').value).not.toContain('1194.7603833865812');
+
+      await page.click('[name="settledInclFees"]');
+      const incl = Number(page.$<HTMLInputElement>('#lot-form [name="settled"]').value);
+
+      expect(incl).toBeGreaterThan(settled);
+      expect(page.text('#lot-preview')).toContain('before fees');
+
+      await page.click('[name="settledInclFees"]');
+      expect(page.$<HTMLInputElement>('#lot-form [name="settled"]').value).toBe('1194.76038339');
+
+      await page.submit('#lot-form');
+      expect(storedPortfolio(page).trades.find((t) => t.id === 'fee1')?.settled).toBe(settled);
    });
 
    it('deletes a trade only once confirmed, warning when a later sale would oversell', async () => {
@@ -610,5 +987,94 @@ describe('browser storage', () => {
       await empty.fill('#cash-form', { amount: '100' });
       await empty.submit('#cash-form');
       expect(empty.persistRequested()).toBe(true);
+   });
+});
+
+describe('another tab', () => {
+   /** The sample as another tab would save it, with `change` applied to its trades. */
+   const sampleWith = (change: (trades: { id: string }[]) => object[], cash = { EUR: 4000 }) =>
+      JSON.stringify({ trades: change([...LOTS, ...SALES]), cash }, null, 1);
+   const VODAFONE = {
+      id: 'v1',
+      symbol: 'VOD.L',
+      date: '2026-10-01',
+      quantity: 1000,
+      currency: 'GBP',
+      cost: 700,
+      fees: 0,
+      feeCurrency: 'GBP',
+      fxRate: 1.3,
+      feeFxRate: 1.3,
+   };
+
+   it('keeps unsaved edits available for export after a delayed storage event', async () => {
+      const page = await open();
+      const theirs = sampleWith((trades) => trades.filter((t) => t.id !== 's1'));
+
+      page.storage.setItem(KEYS.portfolio, theirs);
+      await page.fill('#cash-form', { amount: '9876' });
+      await page.submit('#cash-form');
+      await page.saveInOtherTab(KEYS.portfolio, theirs);
+      await page.click('#export');
+      expect(JSON.parse(page.downloads[0]!.text)).toMatchObject({ cash: { EUR: 9876 } });
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(theirs);
+      expect(warnings(page).join()).toContain('another tab');
+   });
+
+   it('shows what another tab saved, and keeps it when this tab saves next', async () => {
+      const page = await open();
+      const theirs = sampleWith((trades) => trades.filter((t) => t.id !== 's1'));
+
+      await page.saveInOtherTab(KEYS.portfolio, theirs);
+      expect(holdings(page).map(([symbol]) => symbol)).toEqual(['AAPL', 'NOKIA.HE']);
+      // Adopted as stored: writing it back would only repeat the other tab's save.
+      expect(page.storage.getItem(KEYS.portfolio)).toBe(theirs);
+
+      await page.fill('#cash-form', { amount: '5000' });
+      await page.submit('#cash-form');
+      expect(storedPortfolio(page).trades.map((t) => t.id)).not.toContain('s1');
+      expect(storedPortfolio(page).cash).toEqual({ EUR: 5000 });
+   });
+
+   it('fetches the price of a stock another tab added', async () => {
+      const page = await open();
+
+      await page.saveInOtherTab(
+         KEYS.portfolio,
+         sampleWith((trades) => [...trades, VODAFONE]),
+      );
+      expect(holdings(page)).toContainEqual(['VOD.L', '1,000']);
+      expect(page.text('#holdings')).toContain('£0.72');
+      expectSoundMarkup(page);
+   });
+
+   it('ignores trades it cannot read, leaving them to the next start', async () => {
+      const page = await open();
+
+      await page.saveInOtherTab(KEYS.portfolio, '{"trades": 5}');
+      expect(holdings(page)).toHaveLength(3);
+      expect(page.storage.getItem(KEYS.unreadablePortfolio)).toBeNull();
+      expect(warnings(page).join()).not.toContain('could not be read');
+   });
+
+   it('abandons an edit of a trade the other tab removed', async () => {
+      const page = await open();
+
+      await page.click('[data-edit="x1"]');
+      await page.saveInOtherTab(
+         KEYS.portfolio,
+         sampleWith((trades) => trades.filter((t) => t.id !== 'x1')),
+      );
+      expect(page.text('#lot-status')).toBe('The trade being edited was removed in another tab.');
+      expect(page.text('#lot-form-title')).toBe('Add sale');
+      expect(page.$<HTMLInputElement>('#lot-form [name="symbol"]').value).toBe('');
+   });
+
+   it('follows a backup reminder dismissed in another tab', async () => {
+      const page = await open();
+
+      expect(warnings(page).join()).toContain('only in this browser');
+      await page.saveInOtherTab(KEYS.backupReminderDismissed, 'true');
+      expect(warnings(page).join()).not.toContain('only in this browser');
    });
 });

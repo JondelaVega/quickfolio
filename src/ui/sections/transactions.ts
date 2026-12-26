@@ -1,7 +1,10 @@
 import { PAGE_SIZES, updateView, type AppStore, type PageSize } from '../../app/state';
+import { setTradeEurUsd } from '../../app/trades';
+import { historyEurUsd } from '../../app/view';
 import type { Trade } from '../../domain/types';
 import { esc } from '../dom';
 import { tone } from '../format';
+import { labelCells, readRate, sub } from './common';
 import type { RenderContext } from './context';
 
 export interface TransactionsSection {
@@ -32,6 +35,28 @@ export function mountTransactions(el: HTMLElement, store: AppStore): Transaction
 
       if (target.name === 'page-size') {
          updateView(store, { pageSize: Number(target.value) as PageSize });
+      }
+   });
+   el.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-set-rate], [data-clear-rate]');
+      const id = button?.dataset.setRate ?? button?.dataset.clearRate;
+      const input = button?.closest('td')?.querySelector<HTMLInputElement>('[data-rate-trade]');
+      const trade = store.get().portfolio.trades.find((t) => t.id === id);
+
+      if (!trade || !input) {
+         return;
+      }
+
+      if (button?.dataset.clearRate) {
+         setTradeEurUsd(store, trade.id, historyEurUsd(store.get().market.fxHistory ?? {}, trade.date));
+
+         return;
+      }
+
+      const rate = readRate(input);
+
+      if (id && rate !== undefined) {
+         setTradeEurUsd(store, id, rate);
       }
    });
 
@@ -104,6 +129,7 @@ function renderLedger(el: HTMLElement, { state, s, focused, fmt }: RenderContext
           ${trades
              .map((t) => {
                 const sale = sales.get(t.id);
+                const title = t.currency !== 'USD' && t.currency !== 'EUR' ? `USD per 1 ${esc(t.currency)}: ${t.fxRate.toFixed(4)}` : '';
                 const noun = t.side === 'buy' ? 'purchase' : 'sale';
 
                 return `
@@ -116,10 +142,7 @@ function renderLedger(el: HTMLElement, { state, s, focused, fmt }: RenderContext
               <td>${money(t.gross, t.currency)}</td>
               <td>${money(t.settled, t.settledIn)}</td>
               <td>${money(t.fees, t.feeCurrency)}</td>
-              <td
-                title="${t.currency !== 'USD' && t.currency !== 'EUR' ? `USD per 1 ${esc(t.currency)}: ${t.fxRate.toFixed(4)}` : ''}">${
-                   t.eurUsd !== undefined ? t.eurUsd.toFixed(4) : '<span class="muted">pending</span>'
-                }</td>
+              <td title="${title}">${rateCell(t, state)}</td>
               <td class="${tone(sale?.gain)}">${sale ? signedMoney(sale.gain, s.base) : t.side === 'sell' ? '—' : ''}</td>
               <td class="row-actions">
                 <button type="button" class="btn btn-sm" data-edit="${esc(t.id)}">Edit</button>
@@ -132,4 +155,29 @@ function renderLedger(el: HTMLElement, { state, s, focused, fmt }: RenderContext
       </table>
     </div>
     ${pagerHtml}`;
+
+   labelCells(el);
+}
+
+function rateCell(t: Trade, state: RenderContext['state']): string {
+   if (t.eurUsd !== undefined && (t.currency !== 'USD' || t.settledIn !== 'USD')) {
+      return t.eurUsd.toFixed(4);
+   }
+
+   const today = state.market.fx.EUR ? (1 / state.market.fx.EUR).toFixed(4) : '';
+   const value = t.eurUsd ?? historyEurUsd(state.market.fxHistory ?? {}, t.date);
+   const clear =
+      t.eurUsd === undefined
+         ? ''
+         : `<button type="button" class="btn btn-sm" data-clear-rate="${esc(t.id)}">Use automatic rate</button>`;
+   const editor = `<div class="rate-gap">
+      <label>USD per 1 EUR
+        <input data-rate-trade="${esc(t.id)}" type="text" inputmode="decimal" value="${value ?? ''}" />
+      </label>
+      <button type="button" class="btn btn-sm" data-set-rate="${esc(t.id)}">Set day rate</button>${clear}
+    </div>`;
+
+   return t.eurUsd === undefined
+      ? `<span class="muted">today's rate</span>${sub(today ? `using ${today} today` : 'EUR/USD missing')}${editor}`
+      : `<details class="rate-editor"><summary>${t.eurUsd.toFixed(4)} · Edit rate</summary>${editor}</details>`;
 }

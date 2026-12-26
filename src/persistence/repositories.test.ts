@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSave, loadMarket, loadPortfolio, type Saved } from './repositories';
+import { createSave, loadMarket, loadPortfolio, loadSavedElsewhere, saveMarket } from './repositories';
 import { KEYS } from './storage';
 
 /** An in-memory stand-in for the browser's localStorage, refusing writes past `quota` characters. */
@@ -66,11 +66,9 @@ describe('loadPortfolio', () => {
       expect(error).toContain('too full to keep a copy');
       expect(data.has(KEYS.unreadablePortfolio)).toBe(false);
       // Saving then leaves the original alone, and says so.
-      const save = createSave({ protectPortfolio: true });
+      const save = createSave({ protectPortfolio: true, market: () => undefined });
 
-      expect(
-         save({ portfolio: { trades: [], cash: {} }, snapshots: [], market: { quotes: {}, fx: { USD: 1 } } }, { portfolio: true }),
-      ).toContain('not being saved');
+      expect(save({ portfolio: { trades: [], cash: {} } })).toEqual({ ok: false, reason: 'protected' });
       expect(data.get(KEYS.portfolio)).toBe('not json');
    });
 
@@ -118,47 +116,96 @@ describe('loadMarket', () => {
    });
 });
 
+describe('saveMarket', () => {
+   it('never throws, dropping the cache when even the latest quotes do not fit', () => {
+      const store = useStorage({}, 10);
+
+      expect(() => saveMarket({ quotes: {}, fx: { USD: 1 } })).not.toThrow();
+      expect(store.has(KEYS.market)).toBe(false);
+   });
+});
+
 describe('createSave', () => {
    const closes = Array.from({ length: 400 }, (_, i) => ({ date: `2025-01-${i}`, close: i }));
    const market = {
       quotes: { AAA: { symbol: 'AAA', currency: 'USD', price: 1, marketTime: 0, dividends: [], splits: [], closes } },
       fx: { USD: 1 },
    };
-   const data = (cash: number): Saved => ({ portfolio: { trades: [], cash: { EUR: cash } }, snapshots: [], market });
+   const portfolio = (cash: number) => ({ trades: [], cash: { EUR: cash } });
+
+   it('keeps the first tab’s saves when a stale tab writes or retries', () => {
+      const storage = useStorage({ [KEYS.portfolio]: JSON.stringify(portfolio(10)) });
+      const first = createSave({ market: () => market });
+      const stale = createSave({ market: () => market });
+
+      expect(first({ portfolio: portfolio(20) })).toEqual({ ok: true });
+      expect(stale({ portfolio: portfolio(30) })).toEqual({ ok: false, reason: 'conflict' });
+      expect(first({ portfolio: portfolio(40) })).toEqual({ ok: true });
+      expect(stale({ snapshots: [] })).toEqual({ ok: false, reason: 'conflict' });
+      expect(storedCash(storage)).toBe(40);
+   });
 
    it('makes room for the portfolio by giving up the price history', () => {
       // Storage holds the full cache with almost nothing to spare.
       const cached = JSON.stringify(market);
       const store = useStorage({ [KEYS.market]: cached }, KEYS.market.length + cached.length + 40);
 
-      expect(createSave()(data(5), { portfolio: true })).toBeUndefined();
+      expect(createSave({ market: () => market })({ portfolio: portfolio(5) })).toEqual({ ok: true });
       expect(storedCash(store)).toBe(5);
       const cache = JSON.parse(store.get(KEYS.market)!) as { quotes: Record<string, { closes: unknown[] }> };
 
       expect(cache.quotes.AAA!.closes).toEqual([]);
    });
 
-   it('never throws over the market cache alone', () => {
-      const store = useStorage({}, 10);
+   it('keeps retrying what it could not save, and reports it until it is stored', () => {
+      const store = useStorage({ filler: 'x'.repeat(100) }, 120);
+      const save = createSave({ market: () => undefined });
+      const full = { ok: false, reason: 'full', unsaved: ['portfolio'] };
 
-      expect(createSave()(data(1), { market: true })).toBeUndefined();
-      expect(store.has(KEYS.market)).toBe(false);
+      expect(save({ portfolio: portfolio(1) })).toEqual(full);
+      // A later save without the portfolio must not hide that it is still unsaved.
+      expect(save({})).toEqual(full);
+      store.delete('filler');
+      expect(save({})).toEqual({ ok: true });
+      expect(storedCash(store)).toBe(1);
+   });
+});
+
+describe('tax paid after a visit to an older version', () => {
+   const filed = { trades: [], cash: { EUR: 10 }, taxPaid: { 2024: 451.55 } };
+   // Versions before export format 3 load only the trades and cash, and write back only those.
+   const olderSave = (data: Map<string, string>) => data.set(KEYS.portfolio, JSON.stringify({ trades: [], cash: { EUR: 20 } }));
+
+   it('brings back the amounts the older version dropped, and says so', () => {
+      const data = useStorage({});
+
+      createSave({ market: () => undefined })({ portfolio: filed });
+      olderSave(data);
+
+      const { portfolio, error } = loadPortfolio();
+
+      expect(portfolio).toEqual({ ...filed, cash: { EUR: 20 } });
+      expect(error).toContain('older version');
+      expect(loadSavedElsewhere(KEYS.portfolio)?.portfolio?.taxPaid).toEqual(filed.taxPaid);
    });
 
-   it('keeps retrying what it could not save, and clears the error only once it is stored', () => {
-      const tiny: Saved = {
-         portfolio: { trades: [], cash: { EUR: 1 } },
-         snapshots: [],
-         market: { quotes: {}, fx: { USD: 1 } },
-      };
-      const store = useStorage({ filler: 'x'.repeat(100) }, 120);
-      const save = createSave();
+   it('copies amounts already stored as soon as they are loaded', () => {
+      const data = useStorage({ [KEYS.portfolio]: JSON.stringify(filed) });
 
-      expect(save(tiny, { portfolio: true })).toContain('trades and cash could not be saved');
-      // A later save of the market alone must not hide that the trades are still unsaved.
-      expect(save(tiny, { market: true })).toContain('trades and cash could not be saved');
-      store.delete('filler');
-      expect(save(tiny, { market: true })).toBeUndefined();
-      expect(storedCash(store)).toBe(1);
+      expect(loadPortfolio().error).toBeUndefined();
+      olderSave(data);
+      expect(loadPortfolio().portfolio.taxPaid).toEqual(filed.taxPaid);
+   });
+
+   it('does not bring back amounts removed in this version, nor a damaged copy', () => {
+      const data = useStorage({});
+      const save = createSave({ market: () => undefined });
+
+      save({ portfolio: filed });
+      save({ portfolio: { trades: [], cash: { EUR: 10 } } });
+      expect(loadPortfolio()).toEqual({ portfolio: { trades: [], cash: { EUR: 10 } } });
+
+      data.set('quickfolio:tax-paid:v1', '{"2024":"x"}');
+      expect(loadPortfolio()).toEqual({ portfolio: { trades: [], cash: { EUR: 10 } } });
    });
 });

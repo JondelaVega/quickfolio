@@ -1,5 +1,6 @@
 import type { ExportMark } from '../backup/export';
-import { parsePortfolio, parseSnapshots } from '../backup/schema';
+import { parseDayRates, parsePortfolio, parseSnapshots, parseTaxPaid } from '../backup/schema';
+import type { StoredChange } from '../backup/stored';
 import { isCurrencyCode, isIsoDate, isSymbol } from '../domain/codes';
 import { message } from '../domain/errors';
 import type { MarketData, Quote } from '../domain/market';
@@ -49,9 +50,55 @@ function keptCopies(): KeptCopy[] {
    return [{ data: stored }];
 }
 
+/** Stored next to the portfolio, so the amounts survive a save by a version that doesn't know them. */
+const copyTaxPaid = ({ taxPaid }: Portfolio) => writeText(KEYS.taxPaid, taxPaid && JSON.stringify(taxPaid));
+const copyDayRates = ({ dayRates }: Portfolio) => writeText(KEYS.dayRates, dayRates && JSON.stringify(dayRates));
+const copyPortfolioExtras = (portfolio: Portfolio) => {
+   copyTaxPaid(portfolio);
+   copyDayRates(portfolio);
+};
+
+/**
+ * Reads a stored portfolio, taking `taxPaid` and `dayRates` from their copies when the portfolio has none.
+ * This version updates both together, so only an older version can have dropped them. Throws when the
+ * portfolio is unreadable.
+ */
+function readPortfolio(raw: string): { portfolio: Portfolio; restored: boolean } {
+   let portfolio = parsePortfolio(JSON.parse(raw));
+   let restored = false;
+
+   if (!portfolio.taxPaid) {
+      try {
+         const taxPaid = parseTaxPaid(readJson(KEYS.taxPaid));
+
+         if (taxPaid) {
+            portfolio = { ...portfolio, taxPaid };
+            restored = true;
+         }
+      } catch {
+         // A damaged copy must not keep the trades from loading.
+      }
+   }
+
+   if (!portfolio.dayRates) {
+      try {
+         const dayRates = parseDayRates(readJson(KEYS.dayRates));
+
+         if (dayRates) {
+            portfolio = { ...portfolio, dayRates };
+            restored = true;
+         }
+      } catch {
+         // A damaged copy must not keep the trades from loading.
+      }
+   }
+
+   return { portfolio, restored };
+}
+
 export interface LoadedPortfolio {
    portfolio: Portfolio;
-   /** Why the stored portfolio couldn't be loaded, for a banner. */
+   /** What went wrong with the stored portfolio, for a banner. */
    error?: string;
    /**
     * Set when the unreadable portfolio could not be copied aside (storage
@@ -66,15 +113,27 @@ export interface LoadedPortfolio {
  * list under `KEYS.unreadablePortfolio`, which only ever grows; if even that
  * can't be written, `protect` asks for the original to be left alone.
  */
-export function loadPortfolio(): LoadedPortfolio {
-   const raw = readText(KEYS.portfolio);
-
+export function loadPortfolio(raw = readText(KEYS.portfolio)): LoadedPortfolio {
    if (!raw) {
       return { portfolio: { trades: [], cash: {} } };
    }
 
    try {
-      return { portfolio: parsePortfolio(JSON.parse(raw)) };
+      const { portfolio, restored } = readPortfolio(raw);
+
+      // Amounts stored before the copy existed get one now, not only at the next save.
+      if (portfolio.taxPaid || portfolio.dayRates) {
+         attempt(() => copyPortfolioExtras(portfolio));
+      }
+
+      return restored
+         ? {
+              portfolio,
+              error:
+                 'An older version of the app dropped amounts you had entered. ' +
+                 'They were restored from a copy; check the tax paid and day rates.',
+           }
+         : { portfolio };
    } catch (e) {
       const reason = message(e);
       const copies = keptCopies();
@@ -144,11 +203,38 @@ export const saveBackupReminderDismissed = (dismissed: boolean): void => {
    attempt(() => writeText(KEYS.backupReminderDismissed, dismissed ? 'true' : undefined));
 };
 
-/** What is written back to storage. */
-export interface Saved {
-   portfolio: Portfolio;
-   snapshots: Snapshot[];
-   market: MarketData;
+/**
+ * What another tab just saved under `key`, read back from storage; undefined for a key whose data each
+ * tab keeps to itself (the market cache, display choices). A portfolio that is missing or can't be read
+ * is undefined too: this tab's trades are never swapped for an empty ledger, and the next tab to start
+ * sets the unreadable copy aside.
+ */
+export function loadSavedElsewhere(key: string | null, portfolioText?: string | null): StoredChange | undefined {
+   switch (key) {
+      case KEYS.portfolio: {
+         const raw = portfolioText === undefined ? readText(KEYS.portfolio) : portfolioText;
+
+         try {
+            return raw ? { portfolio: readPortfolio(raw).portfolio } : undefined;
+         } catch {
+            return undefined;
+         }
+      }
+
+      case KEYS.snapshots:
+         return { snapshots: loadSnapshots() };
+
+      case KEYS.lastExport:
+         return { lastExport: loadLastExport() };
+
+      case KEYS.backupReminderDismissed:
+         return { backupReminderDismissed: loadBackupReminderDismissed() };
+
+      // Null when all of storage was cleared: this tab keeps what it has, and saves it with its next change.
+      case null:
+      default:
+         return undefined;
+   }
 }
 
 /**
@@ -156,7 +242,7 @@ export interface Saved {
  * Without room for everything it keeps the latest quotes but no history,
  * which still shows numbers offline; without room even for that, no cache.
  */
-function saveMarket(market: MarketData): void {
+export function saveMarket(market: MarketData): void {
    if (attempt(() => writeJson(KEYS.market, market))) {
       return;
    }
@@ -170,8 +256,14 @@ function saveMarket(market: MarketData): void {
    dropMarketCache();
 }
 
-/** Writes what changed; returns why something could not be saved, or undefined when everything was. */
-export type Save = (data: Saved, changed: { [K in keyof Saved]?: boolean }) => string | undefined;
+/** What a save stored: the shape of the app's `SaveResult`, which `main.ts` checks when it wires storage in. */
+export type SaveOutcome =
+   | { ok: true }
+   | { ok: false; reason: 'full'; unsaved: ('portfolio' | 'snapshots')[] }
+   | { ok: false; reason: 'protected' | 'conflict' };
+
+/** Writes the trades and cash or the daily history in `change`, and whatever an earlier save couldn't store. */
+export type Save = (change: Pick<StoredChange, 'portfolio' | 'snapshots'>) => SaveOutcome;
 
 /**
  * A save function for the page's lifetime. It writes the data that can't be
@@ -180,23 +272,63 @@ export type Save = (data: Saved, changed: { [K in keyof Saved]?: boolean }) => s
  * remembered and written again with every later save, so the reported error
  * only clears once it has actually been stored.
  *
- * - Parameter options.protectPortfolio: Never write the portfolio (see `LoadedPortfolio.protect`).
+ * - Parameters:
+ *   - options.protectPortfolio: Never write the portfolio (see `LoadedPortfolio.protect`).
+ *   - options.market: The market data to write back, as far as it fits, after the cache was dropped to make room.
  */
-export function createSave({ protectPortfolio = false } = {}): Save {
+export function createSave({
+   protectPortfolio = false,
+   market,
+   version = { raw: readText(KEYS.portfolio) },
+}: {
+   version?: { raw: string | null };
+   protectPortfolio?: boolean;
+   market: () => MarketData | undefined;
+}): Save {
    const unsaved = new Set<'portfolio' | 'snapshots'>(protectPortfolio ? ['portfolio'] : []);
+   // The latest of each, so what an earlier save couldn't store is written again.
+   const latest: Pick<StoredChange, 'portfolio' | 'snapshots'> = {};
 
-   return (data, changed) => {
+   return (change) => {
+      // A storage event can arrive after this save. Compare the exact bytes loaded or adopted, including legacy formats.
+      try {
+         if (!protectPortfolio && readText(KEYS.portfolio) !== version.raw) {
+            return { ok: false, reason: 'conflict' };
+         }
+      } catch {
+         return { ok: false, reason: 'conflict' };
+      }
+
+      if (change.portfolio) {
+         latest.portfolio = change.portfolio;
+      }
+
+      if (change.snapshots) {
+         latest.snapshots = change.snapshots;
+      }
+
       let shrunk = false;
       const keep = (what: 'portfolio' | 'snapshots', key: typeof KEYS.portfolio | typeof KEYS.snapshots) => {
-         if (!changed[what] && !unsaved.has(what)) {
+         const data = latest[what];
+
+         if ((!change[what] && !unsaved.has(what)) || (what === 'portfolio' && protectPortfolio) || !data) {
             return;
          }
 
-         if (what === 'portfolio' && protectPortfolio) {
-            return;
-         }
+         const write = () => {
+            const raw = JSON.stringify(data);
 
-         const write = () => writeJson(key, data[what]);
+            // The copy goes first: other tabs read it when the portfolio's write is announced.
+            if (what === 'portfolio' && latest.portfolio) {
+               copyPortfolioExtras(latest.portfolio);
+            }
+
+            writeText(key, raw);
+
+            if (what === 'portfolio') {
+               version.raw = raw;
+            }
+         };
          let ok = attempt(write);
 
          if (!ok && !shrunk) {
@@ -215,23 +347,17 @@ export function createSave({ protectPortfolio = false } = {}): Save {
       keep('portfolio', KEYS.portfolio);
       keep('snapshots', KEYS.snapshots);
 
+      const cached = market();
+
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `keep` above sets it; the checker can't see that.
-      if (changed.market || shrunk) {
-         saveMarket(data.market);
+      if (shrunk && cached) {
+         saveMarket(cached);
       }
 
       if (protectPortfolio) {
-         return (
-            'Changes to trades and cash are not being saved: your earlier saved trades could not be read, ' +
-            'and there is no room to keep a copy of them. Free up space in this browser’s storage and reload.'
-         );
+         return { ok: false, reason: 'protected' };
       }
 
-      const lost = [...unsaved].map((w) => (w === 'portfolio' ? 'trades and cash' : 'daily history'));
-
-      return lost.length
-         ? `Browser storage is full, so your latest ${lost.join(' and ')} could not be saved and will be lost when the page reloads. ` +
-              'Export a backup now.'
-         : undefined;
+      return unsaved.size ? { ok: false, reason: 'full', unsaved: [...unsaved] } : { ok: true };
    };
 }
